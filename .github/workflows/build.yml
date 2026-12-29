@@ -44,6 +44,9 @@ jobs:
         id: qt
         with:
           version: ${{ env.QT_VERSION }}
+          # The published aqtinstall 3.3.0 predates Qt's per-compiler Windows repositories.
+          aqtsource: 'git+https://github.com/miurahr/aqtinstall.git@4c759852b1108cc801d8e24979136b895b5155d4'
+          py7zrversion: '==1.1.5'
           arch: win64_msvc2022_64
           archives: qtbase
           cache: true
@@ -89,6 +92,9 @@ jobs:
       - uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06 # v4
         with:
           version: ${{ env.QT_VERSION }}
+          # The published aqtinstall 3.3.0 predates Qt's per-compiler Windows repositories.
+          aqtsource: 'git+https://github.com/miurahr/aqtinstall.git@4c759852b1108cc801d8e24979136b895b5155d4'
+          py7zrversion: '==1.1.5'
           arch: ${{ matrix.arch }}
           archives: ${{ runner.os == 'Linux' && 'qtbase icu' || 'qtbase' }}
           cache: true
