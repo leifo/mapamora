@@ -1,0 +1,457 @@
+#include "mapview.h"
+#include "symbols.h"
+
+#include <QApplication>
+#include <QClipboard>
+#include <QGraphicsItem>
+#include <QGraphicsScene>
+#include <QKeyEvent>
+#include <QMouseEvent>
+#include <QNativeGestureEvent>
+#include <QPainter>
+#include <QPainterPath>
+#include <QScrollBar>
+#include <QTextLayout>
+#include <QToolTip>
+#include <QWheelEvent>
+#include <algorithm>
+#include <cmath>
+
+namespace mapamora {
+namespace {
+constexpr qreal branchGap = 36;
+constexpr qreal siblingGap = 6;
+constexpr qreal iconSpace = 19;
+constexpr qreal nodePadding = 5;
+constexpr qreal maxLabelWidth = 600;
+const QColor edge("#868f98");
+const QColor accent("#07786e");
+
+void drawBadge(QPainter& painter, const QString& id, const QRectF& rect) {
+    const bool priority = id.size() == 6 && id.startsWith("full-") && id.back().isDigit();
+    const bool important = id == "messagebox_warning" || id == "yes";
+    const QString text = priority ? id.right(1) : important ? "!" : "?";
+    const QColor fill = important ? QColor("#c3362c") : priority ? QColor("#256799") : QColor("#64717d");
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(fill);
+    if (important) painter.drawEllipse(rect);
+    else painter.drawRoundedRect(rect,3,3);
+    auto font = painter.font();
+    font.setBold(true);
+    font.setPixelSize(12);
+    painter.setFont(font);
+    painter.setPen(Qt::white);
+    painter.drawText(rect,Qt::AlignCenter,text);
+}
+} // namespace
+
+// Text measurement and drawing share one layout. A wrapped node therefore
+// reserves exactly the space used by its lines at every zoom factor.
+class NodeItem final : public QGraphicsItem {
+public:
+    const Node& node;
+    const int index;
+    qreal heightNeeded = 0;
+    bool active = false;
+    bool hover = false;
+    QRectF body;
+    QRectF marker;
+    QTextLayout label;
+    QPointF origin;
+    int type() const override { return UserType + 1; }
+
+    NodeItem(const Node& n, int i, const QFont& base) : node(n), index(i) {
+        const bool root = i == 0;
+        auto font = base;
+        font.setPixelSize(root ? 17 : 15);
+        font.setBold(root);
+        font.setHintingPreference(QFont::PreferNoHinting);
+        label.setFont(font);
+        QString text = n.text;
+        text.replace("\r\n","\n").replace('\r','\n').replace('\n',QChar::LineSeparator);
+        if (text.isEmpty()) text = QStringLiteral(" ");
+        label.setText(text);
+        QTextOption options;
+        options.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
+        options.setUseDesignMetrics(true);
+        label.setTextOption(options);
+        label.setCacheEnabled(true);
+        label.beginLayout();
+        qreal w = 0, h = 0;
+        while (true) {
+            auto line = label.createLine();
+            if (!line.isValid()) break;
+            line.setLineWidth(root ? 420 : maxLabelWidth);
+            line.setPosition(QPointF(0,h));
+            h += std::ceil(line.height());
+            w = std::max(w,std::ceil(line.naturalTextWidth()));
+        }
+        label.endLayout();
+        const qreal badges = iconSpace * (n.icons.size() + int(!n.link.isEmpty()));
+        const qreal contentW = std::max(qreal(12),w) + badges;
+        const qreal contentH = std::max(qreal(18),h);
+        const qreal width = root ? std::max(qreal(100),contentW * 1.42 + 14) : contentW + 2 * nodePadding;
+        const qreal height = root ? std::max(qreal(48),contentH * 1.42 + 12) : contentH + 4;
+        body = QRectF(0,0,std::ceil(width),std::ceil(height));
+        origin = QPointF((body.width()-contentW)/2+badges,(body.height()-h)/2-1);
+        if (n.folded && !n.children.empty())
+            marker = QRectF(n.left ? -8 : body.width(),body.height()-4,8,8);
+        if (!n.link.isEmpty()) setToolTip(n.link.toHtmlEscaped().prepend("<p>").append("</p>"));
+        setAcceptHoverEvents(true);
+        setAcceptedMouseButtons(Qt::NoButton);
+        setZValue(1);
+    }
+    QRectF boundingRect() const override {
+        return body.united(marker).adjusted(-2,-2,2,2);
+    }
+    void hoverEnterEvent(QGraphicsSceneHoverEvent*) override { hover = true; update(); }
+    void hoverLeaveEvent(QGraphicsSceneHoverEvent*) override { hover = false; update(); }
+    void paint(QPainter* p, const QStyleOptionGraphicsItem*, QWidget*) override {
+        p->save();
+        p->setRenderHint(QPainter::Antialiasing);
+        p->setRenderHint(QPainter::TextAntialiasing);
+        const QColor fill = active ? QColor("#d7eeeb") : hover ? QColor("#ebf5f4") : Qt::white;
+        if (!index) {
+            p->setPen(QPen(active ? accent : QColor("#61717b"),1.4));
+            p->setBrush(fill);
+            p->drawEllipse(body);
+        } else {
+            if (active || hover) {
+                p->setPen(Qt::NoPen);
+                p->setBrush(fill);
+                p->drawRoundedRect(body,3,3);
+            }
+            p->setPen(QPen(active ? accent : edge,active ? 1.6 : 1));
+            p->drawLine(body.bottomLeft(),body.bottomRight());
+        }
+        if (!marker.isEmpty()) {
+            p->setBrush(Qt::white);
+            p->setPen(QPen(accent,1.3));
+            p->drawEllipse(marker);
+        }
+        qreal x = origin.x() - iconSpace * (node.icons.size() + int(!node.link.isEmpty()));
+        for (const auto& icon : node.icons) {
+            drawBadge(*p,icon,QRectF(x,body.center().y()-8,16,16));
+            x += iconSpace;
+        }
+        if (!node.link.isEmpty()) drawSymbol(*p,Symbol::Link,QRectF(x,body.center().y()-9,17,17),accent);
+        p->setPen(QColor("#18242c"));
+        label.draw(p,origin);
+        p->restore();
+    }
+};
+
+MapView::MapView(QWidget* parent) : QGraphicsView(parent) {
+    setScene(&canvas);
+    setFrameShape(QFrame::NoFrame);
+    setBackgroundBrush(Qt::white);
+    setRenderHints(QPainter::Antialiasing | QPainter::TextAntialiasing);
+    setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    setTransformationAnchor(NoAnchor);
+    setResizeAnchor(AnchorViewCenter);
+    setFocusPolicy(Qt::StrongFocus);
+    setMouseTracking(true);
+    setAcceptDrops(false);
+    setAccessibleName("Mindmap");
+}
+
+void MapView::notify() { if (changed) changed(); }
+
+void MapView::showMap(Document value) {
+    canvas.clear();
+    items.clear();
+    doc = std::move(value);
+    current = doc.count() ? 0 : -1;
+    preferred.assign(doc.nodes.size(),-1);
+    buildScene();
+    fitMap();
+}
+
+qreal MapView::groupHeight(int index, bool left) const {
+    const auto& parent = doc.nodes[index];
+    if (parent.folded) return 0;
+    qreal total = 0;
+    for (int c : parent.children) {
+        if (doc.nodes[c].left == left) {
+            if (total) total += siblingGap;
+            total += items[c]->heightNeeded;
+        }
+    }
+    return total;
+}
+
+void MapView::buildScene() {
+    canvas.clear();
+    items.assign(doc.nodes.size(),nullptr);
+    shown = 0;
+    bounds = {};
+    if (!doc.count()) return;
+    // The parser emits preorder. Only instantiate visible nodes, then measure
+    // bottom-up. Left and right first-level branches use independent columns.
+    for (int i=0; i<doc.count(); ++i) {
+        const int parent = doc.nodes[i].parent;
+        if (parent >= 0 && (!items[parent] || doc.nodes[parent].folded)) continue;
+        auto* item = new NodeItem(doc.nodes[i],i,font());
+        canvas.addItem(item);
+        item->active = i == current;
+        items[i] = item;
+        ++shown;
+    }
+    for (int i=doc.count()-1; i>=0; --i) {
+        if (auto* item = items[i])
+            item->heightNeeded = std::max({item->body.height(),groupHeight(i,false),groupHeight(i,true)});
+    }
+    place(0,-items[0]->body.width()/2,0);
+    canvas.setSceneRect(bounds.adjusted(-8,-8,8,8));
+    updateRange();
+}
+
+void MapView::place(int index, qreal x, qreal centerY) {
+    auto* item = items[index];
+    item->setPos(x,centerY - item->body.height()/2);
+    bounds = bounds.united(item->sceneBoundingRect());
+    if (doc.nodes[index].folded) return;
+    if (!index || doc.nodes[index].left) placeChildren(index,true);
+    if (!index || !doc.nodes[index].left) placeChildren(index,false);
+}
+
+void MapView::placeChildren(int index, bool left) {
+    const qreal sign = left ? -1 : 1;
+    const QRectF parent = nodeBounds(index);
+    const QPointF from(left ? parent.left() : parent.right(), index ? parent.bottom() : parent.center().y());
+    const qreal gap = index ? branchGap : 59;
+    qreal y = parent.center().y() - groupHeight(index,left)/2;
+    for (int c : doc.nodes[index].children) {
+        if (doc.nodes[c].left != left) continue;
+        auto* child = items[c];
+        const qreal nearX = from.x() + sign*gap;
+        place(c, nearX - (left ? child->body.width() : 0), y + child->heightNeeded/2);
+        y += child->heightNeeded + siblingGap;
+        const QPointF to(nearX,nodeBounds(c).bottom());
+        QPainterPath edgePath(from);
+        edgePath.cubicTo(from+QPointF(sign*gap*.44,0),to-QPointF(sign*gap*.54,0),to);
+        canvas.addPath(edgePath,QPen(edge,1,Qt::SolidLine,Qt::RoundCap));
+    }
+}
+
+QRectF MapView::nodeBounds(int index) const {
+    if (index < 0 || index >= doc.count() || !items[index]) return {};
+    return items[index]->body.translated(items[index]->pos());
+}
+
+void MapView::updateRange() {
+    // Additional scrollable space keeps a one-sided map movable even at fit.
+    const qreal dx = viewport()->width()/zoom(), dy = viewport()->height()/zoom();
+    setSceneRect(bounds.adjusted(-dx,-dy,dx,dy));
+}
+
+void MapView::fitMap() {
+    autoFit = true;
+    if (bounds.isEmpty() || viewport()->width()<2 || viewport()->height()<2) return;
+    const qreal margin = std::min(32.,std::min(viewport()->width(),viewport()->height())*.055);
+    const qreal s = std::min({(viewport()->width()-2*margin)/bounds.width(),
+                              (viewport()->height()-2*margin)/bounds.height(),1.35});
+    setTransform(QTransform::fromScale(s,s));
+    updateRange();
+    centerOn(bounds.center());
+    notify();
+}
+
+void MapView::zoomAt(qreal scale, const QPoint& anchor) {
+    if (!doc.count()) return;
+    const auto focus = mapToScene(anchor);
+    const qreal s = std::clamp(scale, std::min(0.06,zoom()), 6.);
+    autoFit = false;
+    setTransform(QTransform::fromScale(s,s));
+    updateRange();
+    const auto d = QPointF(anchor) - QRectF(viewport()->rect()).center();
+    centerOn(focus - d/s);
+    notify();
+}
+void MapView::zoomBy(qreal factor) { zoomAt(zoom()*factor,viewport()->rect().center()); }
+void MapView::actualSize() { zoomAt(1.,viewport()->rect().center()); }
+void MapView::centerRoot() {
+    if (!doc.count()) return;
+    select(0,false);
+    autoFit = false;
+    centerOn(nodeBounds(0).center());
+    notify();
+}
+void MapView::resizeEvent(QResizeEvent* e) {
+    QGraphicsView::resizeEvent(e);
+    if (autoFit) fitMap(); else updateRange();
+}
+void MapView::pan(const QPointF& offset) {
+    autoFit = false;
+    panRemainder += offset;
+    const auto delta = panRemainder.toPoint();
+    panRemainder -= delta;
+    horizontalScrollBar()->setValue(horizontalScrollBar()->value() - delta.x());
+    verticalScrollBar()->setValue(verticalScrollBar()->value() - delta.y());
+    notify();
+}
+void MapView::wheelEvent(QWheelEvent* e) {
+    if (!e->pixelDelta().isNull() && !(e->modifiers() & Qt::ControlModifier)) {
+        pan(e->pixelDelta());
+    } else {
+        const qreal steps = !e->angleDelta().isNull() ? e->angleDelta().y()/120. : e->pixelDelta().y()/80.;
+        zoomAt(zoom()*std::pow(1.15, steps), e->position().toPoint());
+    }
+    e->accept();
+}
+bool MapView::viewportEvent(QEvent* e) {
+    if (e->type()==QEvent::NativeGesture) {
+        const auto* gesture = static_cast<QNativeGestureEvent*>(e);
+        if (gesture->gestureType()==Qt::ZoomNativeGesture) {
+            zoomAt(zoom()*(1+gesture->value()),gesture->position().toPoint());
+            return true;
+        }
+    }
+    return QGraphicsView::viewportEvent(e);
+}
+
+int MapView::hit(const QPoint& pos) const {
+    const auto* item = itemAt(pos);
+    if (item && item->type()==QGraphicsItem::UserType+1)
+        return static_cast<const NodeItem*>(item)->index;
+    return -1;
+}
+
+void MapView::select(int index, bool reveal) {
+    if (index < 0 || index >= doc.count() || !items[index]) return;
+    if (current >= 0) {
+        items[current]->active = false;
+        items[current]->update();
+    }
+    current = index;
+    items[index]->active = true;
+    items[index]->update();
+    const int parent = doc.nodes[index].parent;
+    if (parent >= 0) preferred[parent] = index;
+    if (reveal) ensureVisible(items[index],18,18);
+    notify();
+}
+
+void MapView::toggleSelected() {
+    if (current < 0 || doc.nodes[current].children.empty()) return;
+    auto& node = doc.nodes[current];
+    const QPointF oldPos = nodeBounds(current).center();
+    const auto center = mapToScene(viewport()->rect().center());
+    node.folded = !node.folded;
+    buildScene();
+    if (autoFit) fitMap();
+    else {
+        centerOn(center + (nodeBounds(current).center()-oldPos));
+        notify();
+    }
+}
+
+void MapView::expandAll() {
+    if (doc.count() == 0) return;
+    for (auto& node : doc.nodes) node.folded = false;
+    buildScene();
+    fitMap();
+}
+
+void MapView::copyText() const {
+    if (current >= 0) QApplication::clipboard()->setText(doc.nodes[current].text);
+}
+
+void MapView::moveHorizontal(bool left) {
+    const auto& node = doc.nodes[current];
+    if (current != 0 && node.left != left) {
+        select(node.parent,true);
+        return;
+    }
+    if (node.folded) {
+        toggleSelected();
+        return;
+    }
+    const int last = preferred[current];
+    if (last >= 0 && doc.nodes[last].left == left) {
+        select(last,true);
+        return;
+    }
+    int best = -1;
+    qreal distance = 1e15;
+    for (int child : node.children) {
+        if (doc.nodes[child].left != left) continue;
+        const qreal dy = std::abs(nodeBounds(child).center().y()-nodeBounds(current).center().y());
+        if (dy < distance) { best = child; distance = dy; }
+    }
+    select(best,true);
+}
+
+void MapView::moveVertical(int direction) {
+    const auto& node = doc.nodes[current];
+    if (node.parent < 0) return;
+    int previous = -1;
+    bool passed = false;
+    for (int sibling : doc.nodes[node.parent].children) {
+        if (doc.nodes[sibling].left != node.left) continue;
+        if (sibling == current) {
+            if (direction < 0) { select(previous,true); return; }
+            passed = true;
+        } else if (passed) {
+            select(sibling,true);
+            return;
+        }
+        previous = sibling;
+    }
+}
+
+void MapView::keyPressEvent(QKeyEvent* e) {
+    if (current >= 0 && e->modifiers() == Qt::NoModifier) {
+        switch (e->key()) {
+        case Qt::Key_Left: moveHorizontal(true); return;
+        case Qt::Key_Right: moveHorizontal(false); return;
+        case Qt::Key_Up: moveVertical(-1); return;
+        case Qt::Key_Down: moveVertical(1); return;
+        case Qt::Key_Space: if (!e->isAutoRepeat()) toggleSelected(); return;
+        case Qt::Key_Home: centerRoot(); return;
+        default: break;
+        }
+    }
+    QGraphicsView::keyPressEvent(e);
+}
+
+void MapView::mousePressEvent(QMouseEvent* e) {
+    const auto pos = e->position().toPoint();
+    const int index = hit(pos);
+    if (e->button()==Qt::LeftButton && index>=0) {
+        select(index,false);
+        const auto* item = items[index];
+        if (!item->marker.isEmpty() && item->marker.adjusted(-2,-2,2,2).contains(
+                item->mapFromScene(mapToScene(pos)))) toggleSelected();
+        e->accept();
+    } else if (e->button()==Qt::LeftButton || e->button()==Qt::MiddleButton) {
+        dragging = true;
+        lastDrag = pos;
+        viewport()->setCursor(Qt::ClosedHandCursor);
+        e->accept();
+    } else QGraphicsView::mousePressEvent(e);
+}
+void MapView::mouseMoveEvent(QMouseEvent* e) {
+    if (dragging) {
+        const auto pos = e->position().toPoint();
+        pan(pos-lastDrag);
+        lastDrag = pos;
+        e->accept();
+    } else QGraphicsView::mouseMoveEvent(e);
+}
+void MapView::mouseReleaseEvent(QMouseEvent* e) {
+    if (dragging && (e->button()==Qt::LeftButton || e->button()==Qt::MiddleButton)) {
+        dragging = false;
+        viewport()->unsetCursor();
+        e->accept();
+    } else QGraphicsView::mouseReleaseEvent(e);
+}
+void MapView::mouseDoubleClickEvent(QMouseEvent* e) {
+    if (e->button()!=Qt::LeftButton) { QGraphicsView::mouseDoubleClickEvent(e); return; }
+    const int index = hit(e->position().toPoint());
+    if (index<0) fitMap();
+    else { select(index,false); toggleSelected(); }
+    e->accept();
+}
+} // namespace mapamora
