@@ -472,6 +472,161 @@ QByteArray Document::fold(int index) const {
     return c.finish();
 }
 
+namespace {
+QByteArray inject(Changes& c,int target,Placement where,const QByteArray& portion,
+                  int& chosen,int source=-1) {
+    const auto& d=c.doc;
+    const auto& t=d.nodes.at(target);
+    int parent=where==Placement::Child?target:t.parent;
+    if (parent<0 || d.nodes[parent].encrypted || portion.isEmpty()) return d.xml;
+    const auto& p=d.nodes[parent];
+    auto tag=c.tag(p);
+    if (p.folded) attr(tag,"FOLDED",{});
+    chosen=where==Placement::Before?target:t.after;
+    if (source>0) {
+        const auto& s=d.nodes[source];
+        if (target>=source && target<s.after) return d.xml;
+        if (chosen>=s.after) chosen-=s.after-source;
+        c.erase(s.start,s.end);
+        if (s.parent!=parent) {
+            const auto& old=d.nodes[s.parent];
+            auto oldTag=c.tag(old);
+            if (old.children.size()==1) attr(oldTag,"FOLDED",{});
+            c.change(old,oldTag);
+        }
+    }
+    if (where==Placement::Child) c.add(p,tag,portion,false);
+    else {
+        c.change(p,tag);
+        if (where==Placement::Before) c.edits.push_back({t.start,t.start,portion+c.lf});
+        else c.edits.push_back({t.end,t.end,c.lf+portion});
+    }
+    return c.finish();
+}
+QByteArray position(const Node& target,Placement where,bool left) {
+    if (where==Placement::Child) {
+        if (target.parent<0) return left?"left":"right";
+    } else if (target.parent==0) return target.left?"left":"right";
+    return {};
+}
+} // namespace
+
+QByteArray Document::move(int source,int target,Placement where,bool left,int& chosen) const {
+    chosen=source;
+    if (source<=0 || source>=count() || target<0 || target>=count()) return xml;
+    const auto& s=nodes[source];
+    if (target>=source && target<s.after) return xml;
+    if ((where==Placement::Before && target==s.after && s.parent==nodes[target].parent && s.left==nodes[target].left)
+     || (where==Placement::After && nodes[target].after==source && s.parent==nodes[target].parent && s.left==nodes[target].left)
+     || (where==Placement::Child && target==s.parent && nodes[target].children.back()==source && (target!=0 || s.left==left))) return xml;
+    Changes c(*this);
+    auto tag=c.tag(s);
+    attr(tag,"POSITION",position(nodes[target],where,left));
+    return inject(c,target,where,tag+xml.mid(s.openEnd,s.end-s.openEnd),chosen,source);
+}
+
+// A private wrapper allows several disjoint subtrees in one clipboard item.
+// A second, plain-text representation works with other applications.
+QByteArray Document::fragment(const std::vector<int>& roots,QString* plain) const {
+    QByteArray body="<map version=\"1.0.1\"><node>";
+    for (const int index:roots) {
+        const auto& n=nodes.at(index);
+        body+=xml.mid(n.start,n.end-n.start);
+        if (plain) {
+            for (int i=index;i<n.after;++i) {
+                int depth=0;
+                for (int a=i;a!=index;a=nodes[a].parent) ++depth;
+                if (i!=roots.front()) *plain+='\n';
+                *plain+=QString(depth,'\t')+nodes[i].text;
+            }
+        }
+    }
+    return body+"</node></map>";
+}
+
+QByteArray Document::fromText(QString text) {
+    text.replace("\r\n","\n").replace('\r','\n');
+    if (text.isEmpty() || text.size()>maxBytes) return {};
+    QByteArray out="<map version=\"1.0.1\"><node>";
+    std::vector<int> levels;
+    int total=0;
+    for (const auto& line:text.split('\n')) {
+        int tabs=0;
+        while (tabs<line.size() && line[tabs]=='\t') ++tabs;
+        if (tabs==line.size()) continue;
+        if (++total>maxNodes || tabs>maxDepth) return {};
+        while (!levels.empty() && levels.back()>=tabs) {
+            levels.pop_back();
+            out+="</node>";
+        }
+        levels.push_back(tabs);
+        out+="<node TEXT=\""+escaped(line.mid(tabs))+"\">";
+        if (out.size()>maxBytes) return {};
+    }
+    for (size_t i=0;i<levels.size();++i) out+="</node>";
+    return out+"</node></map>";
+}
+
+QByteArray Document::paste(const Document& clip,int target,Placement where,bool left,int& chosen) const {
+    chosen=target;
+    if (clip.count()<2 || target<0 || target>=count()) return xml;
+    if (clip.count()-1+count()>maxNodes) return {};
+    // Remap node IDs, arrow IDs, and internal references as one operation.
+    // Forward links also work when their destination comes later in the fragment.
+    Changes copy(clip);
+    QHash<QString,QByteArray> remap;
+    QSet<QByteArray> used;
+    auto fresh=[&](const QByteArray& prefix) {
+        QByteArray key;
+        do key=prefix+QByteArray::number(QRandomGenerator::global()->bounded(1,2000000000));
+        while (used.contains(key) || ids.contains(QString::fromLatin1(key)));
+        used.insert(key);
+        return key;
+    };
+    for (const auto& n:nodes)
+        for (const auto& a:n.arrows) used.insert(a.id.toUtf8());
+    for (int i=1;i<clip.count();++i) {
+        const auto& id=clip.nodes[i].id;
+        if (!id.isEmpty()) remap.insert(id,fresh("ID_"));
+    }
+    const auto now=stamp();
+    for (int i=1;i<clip.count();++i) {
+        const auto& n=clip.nodes[i];
+        auto tag=copy.tag(n);
+        attr(tag,"ID",n.id.isEmpty()?fresh("ID_"):remap.value(n.id));
+        attr(tag,"CREATED",now);
+        attr(tag,"MODIFIED",now);
+        if (n.parent==0) attr(tag,"POSITION",position(nodes[target],where,left));
+        if (n.link.startsWith('#')) {
+            const auto id=n.link.mid(1);
+            if (remap.contains(id)) attr(tag,"LINK","#"+remap.value(id));
+            else if (!ids.contains(id)) attr(tag,"LINK",{});
+        }
+        copy.change(n,tag,false);
+        for (const auto& a:n.arrows) {
+            if (!remap.contains(a.destination) && !ids.contains(a.destination)) {
+                copy.erase(a.start,a.end);
+                continue;
+            }
+            auto arrow=clip.xml.mid(a.start,a.end-a.start);
+            if (remap.contains(a.destination)) attr(arrow,"DESTINATION",remap.value(a.destination));
+            attr(arrow,"ID",fresh("Arrow_ID_"));
+            copy.edits.push_back({a.start,a.end,arrow});
+        }
+    }
+    Document clean;
+    QString error;
+    if (!parseMap(copy.finish(),clean,error)) return {};
+    Changes c(*this);
+    QByteArray elements;
+    for (int i:clean.nodes[0].children) {
+        const auto& n=clean.nodes[i];
+        if (!elements.isEmpty()) elements+=c.lf;
+        elements+=clean.xml.mid(n.start,n.end-n.start);
+    }
+    return inject(c,target,where,elements,chosen);
+}
+
 bool writeMap(const QString& path,const QByteArray& data,const QByteArray& expected,QString& error) {
     Document check;
     if (!parseMap(data,check,error)) return false;

@@ -221,7 +221,15 @@ Window::Window() {
                                [this]{edit({},true,Placement::Before);}));
     eraseAction=action("Löschen",{QKeySequence("Del")},[this]{eraseNode();});
     editMenu->addAction(eraseAction);
-    editMenu->addAction(action("Knotentext kopieren",{QKeySequence::Copy},[this]{view->copyText();}));
+    editMenu->addSeparator();
+    cutAction=action("Zweig ausschneiden",{QKeySequence::Cut},[this]{view->copyBranch(true);});
+    editMenu->addAction(cutAction);
+    editMenu->addAction(action("Zweige kopieren",{QKeySequence::Copy},[this]{view->copyBranch();}));
+    editMenu->addAction(action("Einfügen",{QKeySequence::Paste},[this]{view->pasteBranch();}));
+    editMenu->addAction(action("Als Text einfügen",{QKeySequence("Ctrl+Shift+V")},[this]{view->pasteBranch(true);}));
+    editMenu->addAction(action("Nach oben verschieben",{QKeySequence("Ctrl+Up")},[this]{view->reorder(-1);}));
+    editMenu->addAction(action("Nach unten verschieben",{QKeySequence("Ctrl+Down")},[this]{view->reorder(1);}));
+    editMenu->addAction(action("Knotentext kopieren",{QKeySequence("Ctrl+Shift+C")},[this]{view->copyText();}));
     editMenu->addSeparator();
     editMenu->addAction(linkAction);
     followAction=action("Hyperlink öffnen",{QKeySequence("Ctrl+Return"),QKeySequence("Ctrl+Enter")},[this]{follow();});
@@ -241,7 +249,7 @@ Window::Window() {
     menu->addAction(reset);
     menu->addAction(action("Zur Wurzel",{QKeySequence("Home")},[this]{view->centerRoot();}));
     menu->addAction(action("Vollbild",{QKeySequence("F11")},[this]{toggleFullscreen();},false));
-    action("Vollbild verlassen",{QKeySequence("Esc")},[this]{if (!view->sources().empty()) view->clearSelectionGroup(); else if (isFullScreen()) showNormal();},false);
+    action("Vollbild verlassen",{QKeySequence("Esc")},[this]{view->cancelMove(); if (!view->sources().empty()) view->clearSelectionGroup(); else if (isFullScreen()) showNormal();},false);
     menu->addSeparator();
     menu->addAction(action("Bedienung",{QKeySequence("F1")},[this] {
         QMessageBox::information(this,"Mapamora · Bedienung",
@@ -249,6 +257,8 @@ Window::Window() {
             "Einfg    Unterknoten    ·    Enter    Knoten danach\n"
             "Umschalt+Enter    Knoten davor, im Text Zeilenumbruch\n"
             "Entf    Löschen    ·    Strg+Z / Strg+Y    Rückgängig / Wiederholen\n"
+            "Strg+X / C / V    Zweig ausschneiden, kopieren, einfügen\n"
+            "Strg+↑ / ↓    Zweig verschieben    ·    Ziehen mit Strg kopiert\n"
             "Strg+K    Hyperlink ändern    ·    Strg+Enter    Link öffnen\n"
             "Strg+L    Pfeil setzen. Erst Quelle, dann Strg+Klick aufs Ziel.\n"
             "Rechtsklick    Knotenmenü mit „Pfeil entfernen“\n\n"
@@ -555,6 +565,7 @@ void Window::refresh() {
     undoAction->setEnabled(view->canUndo());
     redoAction->setEnabled(view->canRedo());
     eraseAction->setEnabled(view->selected()>0 && view->sources().empty());
+    cutAction->setEnabled(eraseAction->isEnabled());
     followAction->setEnabled(count && !doc.nodes[view->selected()].link.isEmpty());
     scale->setText(count?QString("%1 %").arg(qRound(view->zoom()*100)):QString("—"));
     if (!count) {

@@ -219,6 +219,60 @@ void guiEdits(Window& w,const QString& path,const QString& snapshot) {
     require(!w.close() && v->dirty(),"unsaved close guard");
 }
 
+void clipboardChecks() {
+    Document d,clip;
+    QString error;
+    const QByteArray xml=R"(<map version="1.0.1"><node TEXT="Root">
+<node ID="A" TEXT="Branch" POSITION="left" LINK="#B"><icon BUILTIN="full-1"/>
+<arrowlink DESTINATION="B" ID="Arrow_ID_9"/><node TEXT="Inside" ID="B"><font NAME="Arial" SIZE="14"/></node></node>
+<node ID="C" TEXT="Second" POSITION="right" LINK="#A"><arrowlink DESTINATION="B"/></node>
+<node ID="D" TEXT="Third" POSITION="right"/>
+</node></map>)";
+    require(parseMap(xml,d,error),"transfer fixture");
+    int chosen;
+    require(d.move(1,2,Placement::Child,false,chosen)==xml,"cycle guard");
+    require(d.move(0,1,Placement::Child,false,chosen)==xml,"root guard");
+    require(parseMap(d.fragment({1}),clip,error),"copy subtree");
+    Document copy;
+    require(parseMap(d.paste(clip,3,Placement::Child,false,chosen),copy,error),"paste subtree");
+    require(chosen==4 && copy.count()==7 && !copy.nodes[chosen].left,"paste position");
+    require(copy.nodes[4].id!="A" && copy.nodes[5].id!="B" &&
+            copy.nodes[4].link=="#"+copy.nodes[5].id &&
+            copy.nodes[4].arrows.front().destination==copy.nodes[5].id &&
+            copy.nodes[4].arrows.front().id!="Arrow_ID_9" && copy.xml.count("<font ")==2,"remap references");
+    require(parseMap(Document::fromText("One\r\n\tTwo\r\nThree"),clip,error) &&
+            clip.count()==4 && clip.nodes[2].parent==1 && clip.nodes[3].parent==0,"text outline");
+    MapView v;
+    v.resize(900,600);
+    v.show();
+    v.showMap(d);
+    v.jump(1);
+    v.copyBranch(true);
+    require(v.document().count()==3,"cut");
+    v.jump(1);
+    v.pasteBranch();
+    const auto& m=v.document();
+    require(m.count()==5 && m.nodes[1].link=="#A" && m.nodes[2].id=="A" &&
+            m.nodes[1].arrows.front().destination=="B","cut/paste preserves inbound references");
+    v.undo(); v.undo();
+    require(m.xml==xml,"undo cut and paste");
+    v.jump(3);
+    v.reorder(1);
+    require(m.nodes[3].id=="D" && m.nodes[4].id=="C","reorder");
+    v.undo();
+    v.fitMap();
+    auto pt=[&](int i){return v.mapFromScene(v.nodeBounds(i).center());};
+    mouse(v.viewport(),QEvent::MouseButtonPress,pt(1),Qt::LeftButton,Qt::LeftButton);
+    mouse(v.viewport(),QEvent::MouseMove,pt(4),Qt::NoButton,Qt::LeftButton);
+    mouse(v.viewport(),QEvent::MouseButtonRelease,pt(4),Qt::LeftButton,Qt::NoButton);
+    require(m.nodes[m.ids.value("A")].parent==m.ids.value("D"),"mouse move");
+    v.undo();
+    require(m.xml==xml,"undo drag");
+    v.redo();
+    require(m.nodes[m.ids.value("A")].parent==m.ids.value("D"),"redo drag");
+    v.hide();
+}
+
 void layoutChecks(MapView* view) {
     require(view->mapToScene(view->viewport()->rect()).boundingRect().contains(view->mapBounds()),"fit clipped content");
     int n = 0;
@@ -246,6 +300,7 @@ int main(int argc, char** argv) try {
     const QByteArray before = readBytes(file);
     parserChecks();
     editChecks();
+    clipboardChecks();
     Window window;
     window.resize(1440,940);
     window.show();

@@ -22,7 +22,7 @@ private:
     QLabel *filename,*details,*info,*state;
     QToolButton* scale;
     QList<QAction*> mapActions;
-    QAction *undoAction,*redoAction,*eraseAction,*followAction;
+    QAction *cutAction,*undoAction,*redoAction,*eraseAction,*followAction;
     QString currentPath;
 
     void chooseFile();

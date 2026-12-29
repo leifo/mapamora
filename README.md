@@ -2,15 +2,16 @@
 
 *For the love of ideas.*
 
-[![Build Mapamora](https://github.com/leifo/mapamora/actions/workflows/build.yml/badge.svg?branch=m0.3-editor)](https://github.com/leifo/mapamora/actions/workflows/build.yml?query=branch%3Am0.3-editor)
+[![Build Mapamora](https://github.com/leifo/mapamora/actions/workflows/build.yml/badge.svg?branch=m0.4-clipboard)](https://github.com/leifo/mapamora/actions/workflows/build.yml?query=branch%3Am0.4-clipboard)
 
 Mapamora is a lightweight desktop mind map application built with C++20 and Qt 6 Widgets.
 It works directly with **FreeMind 1.0.1** `.mm` files. No Java installation or file
 conversion is required. The interface is currently in German.
 
-## Editor · 0.3.0
+## Branch editing · 0.4.0
 
-This development branch adds editing to the [read-only viewer](https://github.com/leifo/mapamora/tree/main).
+Copy a branch into another application as a tab-indented outline, or paste it into Mapamora with its structure, icons and internal links intact. Drag onto the center of another node to make it a child. Drop at the top or bottom edge to make it a sibling. Drop onto either half of the root to choose a side. Hold Ctrl when dropping to copy. Each drag is one undo step.
+
 Try [samples/Ideen.mm](samples/Ideen.mm) or drag a copy of your own map onto the window.
 The map fits the window once when opened. Editing, folding and resizing keep the zoom level.
 
@@ -31,12 +32,14 @@ The map fits the window once when opened. Editing, folding and resizing keep the
 | Move between nodes, return to the root | Arrow keys, Home |
 | Fold or unfold a branch | Space or double-click a node |
 | Zoom or pan | Mouse wheel or drag the background |
-| Copy a node label | Ctrl+C |
+| Cut a branch, copy selected branches, paste | Ctrl+X, Ctrl+C, Ctrl+V |
+| Copy just the label, paste a text outline | Ctrl+Shift+C, Ctrl+Shift+V |
+| Reorder siblings on the same side | Ctrl+Up or Ctrl+Down |
 | Help or fullscreen | F1 or F11 |
 
 ## Portable Windows build
 
-1. Open [Actions for this branch](https://github.com/leifo/mapamora/actions/workflows/build.yml?query=branch%3Am0.3-editor).
+1. Open [Actions for this branch](https://github.com/leifo/mapamora/actions/workflows/build.yml?query=branch%3Am0.4-clipboard).
 2. Sign in to GitHub and select a successful run. Under **Artifacts**, download
    the **Mapamora-…-Windows-x64-Portable-…** ZIP.
 3. Extract the complete folder and run **Mapamora.exe**. Leave the DLLs and

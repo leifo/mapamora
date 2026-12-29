@@ -41,6 +41,10 @@ struct Document {
     QByteArray removeArrow(int source,int number) const;
     QByteArray fold(int index) const; // -1 expands the entire tree
     static QByteArray blank();
+    QByteArray move(int source,int target,Placement where,bool left,int& chosen) const;
+    QByteArray fragment(const std::vector<int>& roots,QString* plain=nullptr) const;
+    static QByteArray fromText(QString text);
+    QByteArray paste(const Document& clip,int target,Placement where,bool left,int& chosen) const;
 };
 
 bool parseMap(const QByteArray& data, Document& out, QString& error);

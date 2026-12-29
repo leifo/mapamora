@@ -3,6 +3,7 @@
 
 #include <QApplication>
 #include <QClipboard>
+#include <QMimeData>
 #include <QGraphicsItem>
 #include <QGraphicsScene>
 #include <QKeyEvent>
@@ -161,6 +162,8 @@ MapView::MapView(QWidget* parent) : QGraphicsView(parent) {
 void MapView::notify() { if (changed) changed(); }
 
 void MapView::showMap(Document value,bool fresh) {
+    cancelMove();
+    cutMemory={};
     saved=fresh?QByteArray():value.xml;
     dirtyFlag=fresh;
     past.clear();
@@ -184,6 +187,7 @@ void MapView::markSaved() {
 void MapView::restore(Document value,int next,bool reveal) {
     // Keep the viewport steady for insert/delete. When a branch changes
     // height, pin the same visible node to its prior position.
+    cancelMove();
     const auto center=mapToScene(viewport()->rect().center());
     const bool pin=doc.count()==value.count() && next==current;
     const auto oldPosition=nodeBounds(current).center();
@@ -498,6 +502,130 @@ void MapView::copyText() const {
     if (current >= 0) QApplication::clipboard()->setText(doc.nodes[current].text);
 }
 
+namespace {
+constexpr auto branchMime="application/x-mapamora-branches+xml";
+}
+std::vector<int> MapView::selection() const {
+    auto list=extra;
+    if (current>=0) list.push_back(current);
+    std::sort(list.begin(),list.end());
+    return list;
+}
+void MapView::copyBranch(bool cut) {
+    if (current<0 || (cut && (current==0 || !extra.empty()))) return;
+    std::vector<int> roots;
+    for (int i:selection()) {
+        if (roots.empty() || i>=doc.nodes[roots.back()].after) roots.push_back(i);
+    }
+    QString text;
+    auto* data=new QMimeData;
+    const auto fragment=doc.fragment(roots,&text);
+    data->setData(branchMime,fragment);
+    data->setText(text);
+    QApplication::clipboard()->setMimeData(data);
+    cutMemory={};
+    if (cut) {
+        const auto old=doc.xml;
+        const int from=current;
+        if (QApplication::clipboard()->mimeData()->data(branchMime)==fragment &&
+            apply(doc.remove(from),doc.nodes[from].parent))
+            cutMemory={old,doc.xml,fragment,from};
+    }
+}
+void MapView::pasteBranch(bool plain) {
+    if (current<0 || doc.nodes[current].encrypted) return;
+    const auto* data=QApplication::clipboard()->mimeData();
+    if (!data) return;
+    QByteArray bytes=plain?QByteArray():data->data(branchMime);
+    if (bytes.isEmpty() && data->hasText()) bytes=Document::fromText(data->text());
+    if (bytes.isEmpty()) return;
+    int next=current;
+    QString error;
+    Document clip;
+    if (!parseMap(bytes,clip,error)) {
+        QMessageBox::warning(this,"Einfügen fehlgeschlagen",error);
+        return;
+    }
+    bool left=false;
+    if (!current) {
+        int balance=0;
+        for (int c:doc.nodes.front().children) balance+=doc.nodes[c].left?-1:1;
+        left=balance>0;
+    }
+    // A cut followed immediately by paste in this map is a move. Keep
+    // references from other nodes, including arrows into the cut branch.
+    if (bytes==cutMemory.fragment && doc.xml==cutMemory.after) {
+        Document original;
+        if (parseMap(cutMemory.before,original,error)) {
+            const int from=cutMemory.source;
+            const int to=current<from?current:current+original.nodes[from].after-from;
+            auto changed=original.move(from,to,Placement::Child,left,next);
+            if (apply(changed,next)) cutMemory={};
+            return;
+        }
+    }
+    const auto changed=doc.paste(clip,current,Placement::Child,left,next);
+    apply(changed,next);
+}
+void MapView::reorder(int direction) {
+    if (current<=0 || !extra.empty()) return;
+    const auto& n=doc.nodes[current];
+    const auto& siblings=doc.nodes[n.parent].children;
+    int neighbor=-1;
+    for (int i:siblings) if (doc.nodes[i].left==n.left) {
+        if (direction<0 && i<current) neighbor=i;
+        if (direction>0 && i>current) { neighbor=i; break; }
+    }
+    if (neighbor<0) return;
+    int next=current;
+    auto changed=doc.move(current,neighbor,direction<0?Placement::Before:Placement::After,n.left,next);
+    apply(changed,next);
+}
+void MapView::cancelMove() {
+    pending=-1;
+    if (moving) {
+        moving=false;
+        viewport()->unsetCursor();
+        viewport()->update();
+    }
+}
+void MapView::updateDrop(const QPoint& pos,bool copy) {
+    const auto point=mapToScene(pos);
+    dropTarget=hit(pos);
+    if (dropTarget>=0) {
+        const auto& src=doc.nodes[pending];
+        const QRectF target=nodeBounds(dropTarget);
+        const auto ratio=(point.y()-target.top())/target.height();
+        dropWhere=!dropTarget?Placement::Child:ratio<.25?Placement::Before:
+                  ratio>.75?Placement::After:Placement::Child;
+        dropLeft=point.x()<target.center().x();
+        const int dest=dropWhere==Placement::Child?dropTarget:doc.nodes[dropTarget].parent;
+        if ((dropTarget>=pending && dropTarget<src.after) || dest<0 ||
+            doc.nodes[dest].encrypted) dropTarget=-1;
+    }
+    viewport()->setCursor(dropTarget<0?Qt::ForbiddenCursor:copy?Qt::DragCopyCursor:Qt::DragMoveCursor);
+    viewport()->update();
+}
+void MapView::drawForeground(QPainter* p,const QRectF&) {
+    if (!moving || dropTarget<0) return;
+    const QRectF r=nodeBounds(dropTarget);
+    p->save();
+    p->setPen(QPen(accent,2./zoom(),Qt::SolidLine,Qt::RoundCap));
+    if (dropWhere==Placement::Child) {
+        p->setBrush(QColor(8,121,111,30));
+        if (dropTarget) p->drawRoundedRect(r,4,4);
+        else {
+            p->drawEllipse(r);
+            p->setBrush(accent);
+            p->drawEllipse(QPointF(dropLeft?r.left():r.right(),r.center().y()),4,4);
+        }
+    } else {
+        const qreal y=dropWhere==Placement::Before?r.top():r.bottom();
+        p->drawLine(QPointF(r.left(),y),QPointF(r.right(),y));
+    }
+    p->restore();
+}
+
 void MapView::moveHorizontal(bool left) {
     const auto& node = doc.nodes[current];
     if (current != 0 && node.left != left) {
@@ -563,6 +691,7 @@ void MapView::keyPressEvent(QKeyEvent* e) {
 }
 
 void MapView::mousePressEvent(QMouseEvent* e) {
+    cancelMove();
     const auto pos = e->position().toPoint();
     const int index = hit(pos);
     if (e->button()==Qt::RightButton && index>=0 && context) {
@@ -572,6 +701,10 @@ void MapView::mousePressEvent(QMouseEvent* e) {
     } else if (e->button()==Qt::LeftButton && index>=0) {
         const bool ctrl=e->modifiers()&Qt::ControlModifier;
         select(index,false,ctrl);
+        if (index>0 && !ctrl) {
+            pending=index;
+            lastDrag=pos;
+        }
         if (ctrl) { e->accept(); return; }
         const auto* item = items[index];
         if (!item->marker.isEmpty() && item->marker.adjusted(-2,-2,2,2).contains(
@@ -585,6 +718,18 @@ void MapView::mousePressEvent(QMouseEvent* e) {
     } else QGraphicsView::mousePressEvent(e);
 }
 void MapView::mouseMoveEvent(QMouseEvent* e) {
+    if (pending>0 && (e->buttons()&Qt::LeftButton)) {
+        const auto pos=e->position().toPoint();
+        if (moving || (pos-lastDrag).manhattanLength()>=QApplication::startDragDistance()) {
+            moving=true;
+            const int dx=pos.x()<18?-1:pos.x()>viewport()->width()-18?1:0;
+            const int dy=pos.y()<18?-1:pos.y()>viewport()->height()-18?1:0;
+            if (dx||dy) pan(QPointF(-dx*12,-dy*12));
+            updateDrop(pos,e->modifiers()&Qt::ControlModifier);
+        }
+        e->accept();
+        return;
+    }
     if (dragging) {
         const auto pos = e->position().toPoint();
         pan(pos-lastDrag);
@@ -593,6 +738,26 @@ void MapView::mouseMoveEvent(QMouseEvent* e) {
     } else QGraphicsView::mouseMoveEvent(e);
 }
 void MapView::mouseReleaseEvent(QMouseEvent* e) {
+    if (pending>0 && e->button()==Qt::LeftButton) {
+        const int from=pending;
+        const bool copy=e->modifiers()&Qt::ControlModifier;
+        if (moving) updateDrop(e->position().toPoint(),copy);
+        const int to=moving?dropTarget:-1;
+        cancelMove();
+        if (to>=0) {
+            int next=from;
+            QByteArray bytes;
+            if (copy) {
+                Document part;
+                QString error;
+                if (!parseMap(doc.fragment({from}),part,error)) return;
+                bytes=doc.paste(part,to,dropWhere,dropLeft,next);
+            } else bytes=doc.move(from,to,dropWhere,dropLeft,next);
+            apply(bytes,next);
+        }
+        e->accept();
+        return;
+    }
     if (dragging && (e->button()==Qt::LeftButton || e->button()==Qt::MiddleButton)) {
         dragging = false;
         viewport()->unsetCursor();

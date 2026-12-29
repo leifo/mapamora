@@ -17,6 +17,11 @@ public:
     void actualSize();
     void centerRoot();
     void copyText() const;
+    std::vector<int> selection() const;
+    void copyBranch(bool cut=false);
+    void pasteBranch(bool plain=false);
+    void reorder(int direction);
+    void cancelMove();
     void toggleSelected();
     void expandAll();
     const Document& document() const { return doc; }
@@ -41,6 +46,7 @@ public:
     std::function<void(const QPoint&)> context;
 
 protected:
+    void drawForeground(QPainter*,const QRectF&) override;
     void resizeEvent(QResizeEvent*) override;
     void wheelEvent(QWheelEvent*) override;
     void mousePressEvent(QMouseEvent*) override;
@@ -63,7 +69,12 @@ private:
     QRectF bounds;
     int current = -1;
     int shown = 0;
+    struct Cut { QByteArray before,after,fragment; int source=-1; } cutMemory;
     bool dragging = false;
+    bool moving=false,dropLeft=false;
+    int pending=-1,dropTarget=-1;
+    Placement dropWhere=Placement::Child;
+    void updateDrop(const QPoint& pos,bool copy);
     QPoint lastDrag;
     QPointF panRemainder;
 
