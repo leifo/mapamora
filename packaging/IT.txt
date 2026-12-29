@@ -1,0 +1,14 @@
+Mapamora · Windows x64 · MSIX für die interne Verteilung
+
+Die Datei *.unsigned.msix ist ein unsigniertes Paket für die IT.
+Für den portablen Start genügt Mapamora\Mapamora.exe im Nachbarordner.
+
+Das Paket enthält dieselbe EXE und dieselben Bibliotheken. Die Zuordnung
+für .mm ist im Manifest deklariert. Eine Installation wurde nicht getestet.
+Es gibt kein mitgeliefertes Zertifikat und keinen privaten Schlüssel.
+
+Zum Erstellen eines Pakets mit eigener Herausgeberkennung in einem frischen
+Checkout die Release-Konfiguration bauen und package-windows.ps1 mit
+-MsixPublisher und dem vollständigen Subject des vorgesehenen Zertifikats
+aufrufen. Das Paket anschließend im regulären Signierprozess der Organisation
+signieren und vor der Verteilung in deren Zielumgebung prüfen.

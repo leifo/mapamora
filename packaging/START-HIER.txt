@@ -1,0 +1,25 @@
+Mapamora für Windows · FreeMind 1.0.1
+
+1. Den Ordner Mapamora vollständig entpacken. DLLs und plugins gehören dazu.
+2. Mapamora.exe starten. Eine Installation von Java oder Qt ist nicht nötig.
+3. Zum Ausprobieren samples\Ideen.mm öffnen. Eigene .mm-Dateien auf das
+   Fenster ziehen. Jede Map öffnet sich in einem eigenen Tab.
+
+Einfg erzeugt einen Unterknoten, Enter einen Nachbarn. Mit F2 bearbeitest du
+den Text. Strg+Z macht eine Änderung rückgängig. Strg+0 passt einmal ein.
+Alt+I und danach ! oder eine Ziffer setzt ein Symbol. Aa öffnet die Farben.
+Strg+K setzt einen Link. Für einen Pfeil zuerst die Quelle anklicken, dann
+mit Strg das Ziel hinzufügen und Strg+L drücken. F1 zeigt weitere Tasten.
+
+Strg+S speichert im FreeMind-1.0.1-Format. Beim Überschreiben enthält
+die Datei .mm.bak den unmittelbar vorherigen Stand. Für wichtige Maps
+bitte eine unabhängige Kopie anlegen. Rich-Text-Knoten bleiben schreibgeschützt.
+
+Strg+, öffnet die Einstellungen. Für einen USB-Stick kannst du vor dem
+Start neben Mapamora.exe eine leere Datei namens portable.flag anlegen.
+Dann liegt die Konfiguration in settings\Mapamora.ini. Der Ordner muss
+beschreibbar sein. „Über Mapamora“ zeigt den genauen Pfad.
+
+Der Build ist unsigniert. Falls die lokale Richtlinie den Start verhindert,
+bitte die IT einbeziehen. Der Ordner IT ist für die Paketierung bestimmt
+und wird für den portablen Start nicht gebraucht.

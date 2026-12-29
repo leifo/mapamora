@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(Mapamora VERSION 0.7.0 LANGUAGES CXX)
+project(Mapamora VERSION 0.8.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -30,9 +30,9 @@ endif()
 
 function(mapamora_warnings name)
     if(MSVC)
-        target_compile_options(${name} PRIVATE /W4 /permissive- /utf-8 /Zc:__cplusplus)
+        target_compile_options(${name} PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:/W4;/permissive-;/utf-8;/Zc:__cplusplus>")
     else()
-        target_compile_options(${name} PRIVATE -Wall -Wextra -Wpedantic)
+        target_compile_options(${name} PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:-Wall;-Wextra;-Wpedantic>")
     endif()
 endfunction()
 
@@ -42,11 +42,34 @@ add_library(mapamora_view STATIC
     src/window.cpp src/window.h
     src/symbols.cpp src/symbols.h)
 target_include_directories(mapamora_view PUBLIC src)
+set(MAPAMORA_BUILD 0)
+set(MAPAMORA_COMMIT "")
+if("$ENV{GITHUB_RUN_NUMBER}" MATCHES "^[0-9]+$" AND "$ENV{GITHUB_RUN_NUMBER}" LESS 65536)
+    set(MAPAMORA_BUILD "$ENV{GITHUB_RUN_NUMBER}")
+endif()
+if("$ENV{GITHUB_SHA}" MATCHES "^[0-9a-f]+$")
+    set(MAPAMORA_COMMIT "$ENV{GITHUB_SHA}")
+endif()
+string(TIMESTAMP MAPAMORA_DATE "%Y-%m-%d" UTC)
 target_compile_definitions(mapamora_view PUBLIC MAPAMORA_VERSION="${PROJECT_VERSION}")
+target_compile_definitions(mapamora_view PRIVATE
+    MAPAMORA_BUILD="${MAPAMORA_BUILD}"
+    MAPAMORA_DATE="${MAPAMORA_DATE}"
+    MAPAMORA_COMMIT="${MAPAMORA_COMMIT}")
 target_link_libraries(mapamora_view PUBLIC Qt6::Widgets)
 mapamora_warnings(mapamora_view)
 
 qt_add_executable(mapamora WIN32 MACOSX_BUNDLE src/main.cpp)
+if(WIN32)
+    enable_language(RC)
+    configure_file(resources/windows.rc.in "${CMAKE_CURRENT_BINARY_DIR}/windows.rc" @ONLY)
+    target_sources(mapamora PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/windows.rc")
+elseif(APPLE)
+    set_source_files_properties(resources/mapamora.icns PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+    target_sources(mapamora PRIVATE resources/mapamora.icns)
+    set_target_properties(mapamora PROPERTIES
+        MACOSX_BUNDLE_INFO_PLIST "${PROJECT_SOURCE_DIR}/packaging/Info.plist.in")
+endif()
 set_target_properties(mapamora PROPERTIES
     MACOSX_BUNDLE_BUNDLE_NAME "Mapamora"
     MACOSX_BUNDLE_GUI_IDENTIFIER "org.mapamora.viewer"
@@ -96,6 +119,8 @@ option(MAPAMORA_PACKAGE "Install a self-contained macOS or Linux build" OFF)
 if(MAPAMORA_PACKAGE AND (APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Linux"))
     include(GNUInstallDirs)
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        install(PROGRAMS packaging/Mapamora.sh DESTINATION . RENAME Mapamora)
+        install(FILES resources/mapamora-256.png DESTINATION share/icons/hicolor/256x256/apps RENAME mapamora.png)
         # Include the headless platform plugin for the clean-environment smoke test.
         install(FILES "${Qt6_DIR}/../../../plugins/platforms/libqoffscreen.so" DESTINATION plugins/platforms)
         set_target_properties(mapamora PROPERTIES INSTALL_RPATH "$ORIGIN/../${CMAKE_INSTALL_LIBDIR}")

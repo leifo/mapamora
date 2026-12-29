@@ -143,6 +143,9 @@ Window::Window() {
     resize(std::min(1360,int(room.width()*.91)),std::min(920,int(room.height()*.91)));
 
     QString dir=qEnvironmentVariable("MAPAMORA_SETTINGS_DIR");
+    const QDir application(QCoreApplication::applicationDirPath());
+    if (dir.isEmpty() && QFileInfo(application.filePath("portable.flag")).isFile())
+        dir=application.filePath("settings");
     if (dir.isEmpty()) dir=QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation);
     settings=new QSettings(QDir(dir).filePath("Mapamora.ini"),QSettings::IniFormat,this);
     fitOnOpen=settings->value("fitOnOpen",true).toBool();
@@ -417,9 +420,15 @@ Window::Window() {
             "Beim Überschreiben bleibt der letzte Stand als .mm.bak erhalten.");
     },false));
     menu->addAction(action("Über Mapamora",{},[this] {
+        const QString sha=QStringLiteral(MAPAMORA_COMMIT);
+        const auto revision=sha.isEmpty()?QString("Lokaler Build"):
+            QString("<a href='https://github.com/leifo/mapamora/commit/%1'>%2</a>").arg(sha,sha.left(8));
         QMessageBox::about(this,"Über Mapamora",
-            QStringLiteral("<b>Mapamora " MAPAMORA_VERSION "</b><br>For the love of ideas.<p>"
-                           "Editor für einfache FreeMind-1.0.1-Maps.</p>Qt %1").arg(qVersion()));
+            QStringLiteral("<b>Mapamora " MAPAMORA_VERSION "." MAPAMORA_BUILD "</b><br>For the love of ideas."
+                           "<p>Editor für einfache FreeMind-1.0.1-Maps.</p>"
+                           "<p>Qt %1 · " MAPAMORA_DATE " · %2</p>"
+                           "<p>Einstellungen<br>%3</p>").arg(QString::fromLatin1(qVersion()),revision,
+                               QDir::toNativeSeparators(settings->fileName()).toHtmlEscaped()));
     },false));
     menu->addSeparator();
     menu->addAction(action("Beenden",{QKeySequence("Ctrl+Q")},[this]{close();},false));
