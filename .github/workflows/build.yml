@@ -1,0 +1,117 @@
+name: Build Mapamora
+on:
+  push:
+    branches: ['**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mapamora-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  QT_VERSION: '6.12.1'
+  CTEST_TEST_TIMEOUT: '90'
+
+jobs:
+  windows:
+    name: Windows x64 portable
+    runs-on: windows-2025
+    timeout-minutes: 25
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      desktop: ${{ steps.meta.outputs.desktop }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Read version and prepare artifact name
+        id: meta
+        shell: pwsh
+        run: |
+          $project = Get-Content CMakeLists.txt -Raw
+          if ($project -notmatch 'project\(Mapamora VERSION (\d+\.\d+\.\d+)') { throw 'Missing project version.' }
+          $version = $Matches[1]
+          $ref = ($env:GITHUB_REF_NAME -replace '[^A-Za-z0-9._-]', '-')
+          $ref = $ref.Substring(0, [Math]::Min(75, $ref.Length))
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "desktop=$([version]$version -ge [version]'0.3.0')" >> $env:GITHUB_OUTPUT
+          "artifact=Mapamora-$version-Windows-x64-Portable-$ref-$($env:GITHUB_SHA.Substring(0,8))" >> $env:GITHUB_OUTPUT
+      - name: Install Qt for MSVC
+        uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06 # v4
+        id: qt
+        with:
+          version: ${{ env.QT_VERSION }}
+          arch: win64_msvc2022_64
+          archives: qtbase
+          cache: true
+      - name: Build and test the Release configuration
+        shell: pwsh
+        env:
+          SDK: ${{ steps.qt.outputs.qt-root-dir }}
+        run: |
+          ./scripts/build-windows.ps1 -QtRoot $env:SDK -Configuration Release
+      - name: Stage and launch the standalone app
+        shell: pwsh
+        run: ./scripts/package-windows.ps1
+      - name: Upload the portable folder
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ${{ steps.meta.outputs.artifact }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 30
+
+  desktop:
+    name: ${{ matrix.platform }}
+    needs: windows
+    if: github.ref == 'refs/heads/main' && needs.windows.outputs.desktop == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macOS-arm64
+            os: macos-15
+            arch: clang_64
+            preset: macos-arm64-release
+          - platform: Linux-x64
+            os: ubuntu-24.04
+            arch: linux_gcc_64
+            preset: linux-gcc-release
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06 # v4
+        with:
+          version: ${{ env.QT_VERSION }}
+          arch: ${{ matrix.arch }}
+          archives: ${{ runner.os == 'Linux' && 'qtbase icu' || 'qtbase' }}
+          cache: true
+      - name: Build, test and package
+        shell: bash
+        env:
+          PRESET: ${{ matrix.preset }}
+        run: |
+          set -euo pipefail
+          cmake --preset "$PRESET" -DMAPAMORA_PACKAGE=ON
+          cmake --build --preset "$PRESET" --parallel 3
+          ctest --preset "$PRESET" --timeout 90
+          cmake --install "build/$PRESET" --prefix "$PWD/stage/Mapamora"
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            codesign --force --deep --sign - stage/Mapamora/mapamora.app
+            codesign --verify --deep stage/Mapamora/mapamora.app
+          else
+            env -u LD_LIBRARY_PATH -u QT_PLUGIN_PATH QT_QPA_PLATFORM=offscreen stage/Mapamora/bin/mapamora --version
+          fi
+          tar -czf Mapamora.tar.gz -C stage Mapamora
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: Mapamora-${{ needs.windows.outputs.version }}-${{ matrix.platform }}-main-${{ github.run_number }}
+          path: Mapamora.tar.gz
+          if-no-files-found: error
+          retention-days: 30
