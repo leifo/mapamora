@@ -1,0 +1,13 @@
+/build/
+/out/
+/CMakeUserPresets.json
+/samples/private/
+*.user
+.DS_Store
+.vs/
+.cache/
+*.mm.bak
+*.mm
+!/samples/Ideen.mm
+/dist/
+/stage/
