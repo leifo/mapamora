@@ -5,6 +5,10 @@
 #include <QFile>
 #include <QKeyEvent>
 #include <QMimeData>
+#include <QMessageBox>
+#include <QPlainTextEdit>
+#include <QTimer>
+#include <QInputDialog>
 #include <QTemporaryDir>
 #include <QWheelEvent>
 #include <algorithm>
@@ -59,6 +63,162 @@ void parserChecks() {
                      "<p>Ein &amp; zwei</p></body></html></richcontent></node></map>",doc,error),"rich label");
     require(doc.nodes.front().text=="Ein & zwei" && doc.simplified,"plain fallback");
 }
+void editChecks() {
+    Document d;
+    QString error;
+    auto read=[&](const QByteArray& b) {
+        const auto ok=parseMap(b,d,error);
+        if (!ok) std::cerr<<error.toStdString()<<'\n';
+        require(ok,"edit parser");
+    };
+    read(Document::blank());
+    require(d.count()==1 && !d.nodes[0].id.isEmpty(),"blank root");
+    int idx=0;
+    read(d.insert(0,Placement::Child,"Rechts",idx));
+    require(idx==1 && !d.nodes[1].left,"first root child");
+    read(d.insert(0,Placement::Child,"Links",idx));
+    require(idx==2 && d.nodes[2].left,"second root child");
+    read(d.insert(idx,Placement::Before,"Davor",idx));
+    require(idx==2 && d.nodes[2].left && d.nodes[3].text=="Links","before");
+    read(d.rename(1,""));
+    require(d.nodes[1].text.isEmpty() && d.xml.contains("TEXT=\"\""),"empty label");
+    const QByteArray protectedBytes=R"(<richcontent TYPE="NOTE"><html><body><![CDATA[<node TEXT="?" />]]></body></html></richcontent><icon BUILTIN="full-3"/>)";
+    const auto raw=QByteArray("<?xml version='1.0' encoding='utf-8'?>\r\n"
+        "<map version='1.0.1'><!-- <node/> --><node TEXT='Ä >\"' CUSTOM=' > TEXT=\"oops\" '>\r\n")+
+        protectedBytes+"<node TEXT='a' FOLDED='true'><node TEXT='b'/></node>"
+        "<node TEXT='ä' LINK='https://example.org'></node><node TEXT='c'/>"
+        "<node><richcontent TYPE='NODE'><html><body><p>Hallo</p></body></html></richcontent></node></node></map>";
+    read(raw);
+    require(d.count()==6 && d.nodes[0].editable() && !d.nodes[5].editable(),"rich label protection");
+    require(raw==d.rename(5,"new"),"no destructive rich conversion");
+    const QString tricky="Ö & Grüße ' \" <Z> \n\t 𝄞";
+    read(d.rename(0,tricky));
+    require(d.xml.contains(protectedBytes) && d.nodes[0].text==tricky && d.xml.contains("CUSTOM=' > TEXT=\"oops\" '"),"unknown content");
+    read(d.insert(1,Placement::Child,tricky,idx));
+    require(idx==3 && !d.nodes[1].folded && d.nodes[3].text==tricky,"unfold for insert");
+    read(d.connectNodes({1,4,5},2));
+    require(!d.nodes[2].id.isEmpty() && d.nodes[4].arrows.size()==1,"arrow target ID");
+    for (int i:{1,4,5}) require(d.nodes[i].arrows[0].destination==d.nodes[2].id,"multi-source");
+    require(d.xml==d.connectNodes({1,4,5},2),"duplicate arrow");
+    read(d.removeArrow(4,0));
+    require(d.nodes[4].arrows.empty(),"remove arrow");
+    read(d.setLink(0,"#"+d.nodes[2].id));
+    read(d.remove(1));
+    require(d.count()==4 && d.nodes[0].link.isEmpty() && d.nodes[2].arrows.empty(),"remove dependencies");
+    require(d.nodes[1].link=="https://example.org" && d.xml.contains(protectedBytes),"deleted unrelated data");
+    read(d.setLink(1,{}));
+    require(!d.xml.contains("LINK="),"link removal");
+    QTemporaryDir tmp;
+    const auto file=tmp.filePath("Äste.mm");
+    require(writeMap(file,raw,{},error),"new file save");
+    require(!writeMap(file,d.xml,"stale",error) && readBytes(file)==raw,"external overwrite");
+    require(!writeMap(file,"<bad>",raw,error) && readBytes(file)==raw,"invalid write");
+    require(writeMap(file,d.xml,raw,error),"save");
+    require(readBytes(file+".bak")==raw && readBytes(file)==d.xml,"backup");
+    require(writeMap(file,d.xml,d.xml,error) && readBytes(file+".bak")==raw,"unchanged save replaced backup");
+}
+
+void guiEdits(Window& w,const QString& path,const QString& snapshot) {
+    auto* v=w.mapView();
+    const auto& d=v->document();
+    const auto orig=d.xml;
+    const int count=d.count();
+    const auto scale=v->zoom();
+    require(!v->dirty(),"start clean");
+    auto stroke=[&](int code,Qt::KeyboardModifiers mods=Qt::NoModifier) {
+        w.activateWindow();
+        v->setFocus();
+        QApplication::processEvents();
+        QKeyEvent press(QEvent::KeyPress,code,mods);
+        QApplication::sendEvent(v,&press);
+        QKeyEvent release(QEvent::KeyRelease,code,mods);
+        QApplication::sendEvent(v,&release);
+        QApplication::processEvents();
+    };
+    auto edit=[&](int code,const QString& value,Qt::KeyboardModifiers mods=Qt::NoModifier,bool cancel=false) {
+        bool opened=false;
+        QTimer timer;
+        timer.setSingleShot(true);
+        QObject::connect(&timer,&QTimer::timeout,[&]{
+            auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            if (!dialog) return;
+            if (auto* field=dialog->findChild<QPlainTextEdit*>()) {
+                opened=true;
+                field->selectAll();
+                field->insertPlainText(value);
+                if (!snapshot.isEmpty() && code==Qt::Key_F2) dialog->grab().save(snapshot+"-editor.png");
+                key(field,cancel?Qt::Key_Escape:Qt::Key_Return);
+            } else if (auto* input=qobject_cast<QInputDialog*>(dialog)) {
+                opened=true;
+                input->setTextValue(value);
+                input->accept();
+            } else dialog->reject();
+        });
+        timer.start(10);
+        stroke(code,mods);
+        if (!opened) std::cerr<<"editor shortcut: "<<code<<", modifiers "<<int(mods)<<", root "<<d.nodes.front().text.toStdString()<<", active "<<w.isActiveWindow()<<"\n";
+        require(opened,"shortcut did not start editor");
+    };
+    edit(Qt::Key_F2,"Abbruch",Qt::NoModifier,true);
+    require(d.xml==orig && !v->dirty(),"cancel edit");
+    edit(Qt::Key_F2,"Planung & Ideen");
+    require(d.nodes[0].text=="Planung & Ideen","edit root");
+    edit(Qt::Key_Insert,"Überblick <A> & B\nNächste Schritte");
+    const int src=v->selected();
+    require(d.count()==count+1 && d.nodes[src].parent==0,"insert child");
+    const QString url="https://example.org/?eins=1&zwei=2";
+    edit(Qt::Key_K,url,Qt::ControlModifier);
+    require(d.nodes[src].link==url,"Ctrl+K");
+    edit(Qt::Key_Return,"Ziel 𝄞");
+    const int dest=v->selected();
+    require(dest==src+1 && d.nodes[dest].parent==0 && d.nodes[dest].left==d.nodes[src].left,"new sibling");
+    edit(Qt::Key_Return,"Davor",Qt::ShiftModifier);
+    require(d.nodes[dest].text=="Davor","new sibling before");
+    stroke(Qt::Key_Delete);
+    require(d.count()==count+2 && d.nodes[dest].text=="Ziel 𝄞","delete");
+    const auto select=[&](int i,Qt::KeyboardModifiers mods) {
+        const auto p=v->mapFromScene(v->nodeBounds(i).center());
+        auto* area=v->viewport();
+        for (auto type:{QEvent::MouseButtonPress,QEvent::MouseButtonRelease}) {
+            QMouseEvent event(type,p,area->mapToGlobal(p),Qt::LeftButton,
+                    type==QEvent::MouseButtonPress?Qt::LeftButton:Qt::NoButton,mods);
+            QApplication::sendEvent(area,&event);
+        }
+    };
+    select(src,Qt::NoModifier);
+    select(dest,Qt::ControlModifier);
+    require(v->sources().size()==1 && v->sources().front()==src && v->selected()==dest,"Ctrl+click");
+    stroke(Qt::Key_L,Qt::ControlModifier);
+    require(d.nodes[src].arrows.size()==1 && d.nodes[src].arrows[0].destination==d.nodes[dest].id,"Ctrl+L direction");
+    require(scale==v->zoom(),"edit triggered refit");
+    const auto after=d.xml;
+    stroke(Qt::Key_Z,Qt::ControlModifier);
+    require(d.nodes[src].arrows.empty(),"undo");
+    stroke(Qt::Key_Y,Qt::ControlModifier);
+    require(d.xml==after && v->dirty(),"redo");
+    stroke(Qt::Key_S,Qt::ControlModifier);
+    require(!v->dirty() && readBytes(path)==after && readBytes(path+".bak")==orig,"save and backup");
+    require(w.openFile(path,false) && d.xml==after,"reopen");
+    if (!snapshot.isEmpty()) {
+        w.resize(1320,800);
+        QApplication::processEvents();
+        v->fitMap();
+        w.grab().save(snapshot+"-edited.png");
+        require(QFile::copy(path,snapshot+"-edited.mm"),"copy snapshot");
+    }
+    v->jump(dest);
+    stroke(Qt::Key_Delete);
+    require(d.nodes[src].arrows.empty(),"delete dangling arrows");
+    stroke(Qt::Key_Z,Qt::ControlModifier);
+    require(!v->dirty() && d.xml==after,"undo to saved");
+    stroke(Qt::Key_N,Qt::ControlModifier);
+    require(v->dirty() && d.count()==1,"new document");
+    QTimer::singleShot(10,[] {
+        if(auto* box=qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) box->reject();
+    });
+    require(!w.close() && v->dirty(),"unsaved close guard");
+}
+
 void layoutChecks(MapView* view) {
     require(view->mapToScene(view->viewport()->rect()).boundingRect().contains(view->mapBounds()),"fit clipped content");
     int n = 0;
@@ -85,6 +245,7 @@ int main(int argc, char** argv) try {
     const QString file = args[1];
     const QByteArray before = readBytes(file);
     parserChecks();
+    editChecks();
     Window window;
     window.resize(1440,940);
     window.show();
@@ -125,8 +286,11 @@ int main(int argc, char** argv) try {
     const int count = doc.count();
     require(view->visibleCount()==count,"expand all");
     for (const QSize& size : {QSize(800,500),QSize(1366,768),QSize(1920,1080)}) {
+        const auto scaleBefore=view->zoom();
         window.resize(size);
         QApplication::processEvents();
+        require(view->zoom()==scaleBefore,"fit mode is sticky");
+        view->fitMap();
         layoutChecks(view);
     }
     const auto center = view->mapFromScene(view->nodeBounds(0).center());
@@ -139,7 +303,7 @@ int main(int argc, char** argv) try {
     QWheelEvent wheel(pivot,view->viewport()->mapToGlobal(pivot),{},QPoint(0,120),Qt::NoButton,
                       Qt::NoModifier,Qt::NoScrollPhase,false);
     QApplication::sendEvent(view->viewport(),&wheel);
-    require(view->zoom()>s && !view->fitsWindow(),"wheel zoom");
+    require(view->zoom()>s,"wheel zoom");
     require((view->mapFromScene(focus)-pivot).manhattanLength()<=3,"anchor moved");
     const auto pos = view->mapFromScene(focus);
     mouse(view->viewport(),QEvent::MouseButtonPress,{3,3},Qt::MiddleButton,Qt::MiddleButton);
@@ -150,6 +314,8 @@ int main(int argc, char** argv) try {
     require(std::abs(view->zoom()-1.)<1e-6,"actual size");
     view->fitMap();
     layoutChecks(view);
+    while(view->canUndo()) view->undo();
+    require(!view->dirty(),"undo to clean state");
     require(!window.openFile(file+".does-not-exist",false) && doc.count()==count,"failed open");
     QTemporaryDir tmp;
     require(tmp.isValid(),"temporary dir");
@@ -168,6 +334,8 @@ int main(int argc, char** argv) try {
     QApplication::sendEvent(&window,&drop);
     require(drop.isAccepted() && window.windowTitle().contains("Äste mit Leerzeichen"),"drop");
     require(readBytes(file)==before && readBytes(copy)==before,"file changed");
+    guiEdits(window,copy,shot>0 && shot+1<args.size()?args[shot+1]:QString());
+    require(readBytes(file)==before,"original changed");
     std::cout << "OK: " << count << " nodes, Qt " << qVersion() << ", " << before.size() << " bytes unchanged\n";
     return 0;
 } catch (const std::exception& e) {
