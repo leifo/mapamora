@@ -9,7 +9,7 @@ int main(int argc, char** argv) {
     app.setApplicationName("Mapamora");
     app.setApplicationVersion(MAPAMORA_VERSION);
     QCommandLineParser args;
-    args.setApplicationDescription("Schreibgeschützter FreeMind-1.0.1-Viewer");
+    args.setApplicationDescription("Editor für FreeMind-1.0.1-Maps");
     args.addHelpOption();
     args.addVersionOption();
     args.addPositionalArgument("map", "Eine lokale .mm-Datei", "[map.mm]");

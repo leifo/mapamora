@@ -1,9 +1,9 @@
 #pragma once
 #include "document.h"
-
 #include <QGraphicsScene>
 #include <QGraphicsView>
 #include <functional>
+#include <deque>
 
 namespace mapamora {
 class NodeItem;
@@ -11,7 +11,7 @@ class NodeItem;
 class MapView final : public QGraphicsView {
 public:
     explicit MapView(QWidget* parent = nullptr);
-    void showMap(Document value);
+    void showMap(Document value, bool fresh=false);
     void fitMap();
     void zoomBy(qreal factor);
     void actualSize();
@@ -25,8 +25,20 @@ public:
     int visibleCount() const { return shown; }
     int selected() const { return current; }
     qreal zoom() const { return transform().m11(); }
-    bool fitsWindow() const { return autoFit; }
+    const std::vector<int>& sources() const { return extra; }
+    void clearSelectionGroup();
+    bool apply(QByteArray bytes,int next,bool reveal=true);
+    void undo();
+    void redo();
+    bool canUndo() const { return !past.empty(); }
+    bool canRedo() const { return !future.empty(); }
+    bool dirty() const { return dirtyFlag; }
+    void markSaved();
+    const QByteArray& savedBytes() const { return saved; }
+    void jump(int index);
     std::function<void()> changed;
+    std::function<void(const QString&)> typing;
+    std::function<void(const QPoint&)> context;
 
 protected:
     void resizeEvent(QResizeEvent*) override;
@@ -39,6 +51,11 @@ protected:
     bool viewportEvent(QEvent*) override;
 
 private:
+    struct State { QByteArray xml; int selected; };
+    std::deque<State> past,future;
+    QByteArray saved;
+    std::vector<int> extra;
+    bool dirtyFlag=false;
     Document doc;
     QGraphicsScene canvas;
     std::vector<NodeItem*> items;
@@ -46,20 +63,22 @@ private:
     QRectF bounds;
     int current = -1;
     int shown = 0;
-    bool autoFit = true;
     bool dragging = false;
     QPoint lastDrag;
     QPointF panRemainder;
 
+    void restore(Document value,int next,bool reveal);
+    void history(std::deque<State>& from,std::deque<State>& to);
     void notify();
     void buildScene();
+    void drawArrows();
     void place(int index, qreal x, qreal centerY);
     void placeChildren(int index, bool left);
     qreal groupHeight(int index, bool left) const;
     void zoomAt(qreal value, const QPoint& anchor);
     void updateRange();
     void pan(const QPointF& offset);
-    void select(int index, bool reveal);
+    void select(int index, bool reveal,bool add=false);
     void moveHorizontal(bool left);
     void moveVertical(int direction);
     int hit(const QPoint& pos) const;

@@ -6,7 +6,13 @@
 #include <QApplication>
 #include <QDragEnterEvent>
 #include <QDropEvent>
+#include <QCloseEvent>
+#include <QDesktopServices>
+#include <QFile>
 #include <QFileDialog>
+#include <QInputDialog>
+#include <QKeyEvent>
+#include <QPlainTextEdit>
 #include <QFileInfo>
 #include <QFileOpenEvent>
 #include <QFrame>
@@ -58,7 +64,7 @@ QFrame* separator() {
     return f;
 }
 
-QWidget* welcome(QAction* open) {
+QWidget* welcome(QAction* open,QAction* fresh) {
     auto* page = new QWidget;
     page->setObjectName("welcome");
     auto* box = new QVBoxLayout(page);
@@ -73,7 +79,17 @@ QWidget* welcome(QAction* open) {
     box->addWidget(label("Mapamora","title"),0,Qt::AlignCenter);
     box->addWidget(label("For the love of ideas.","tagline"),0,Qt::AlignCenter);
     box->addSpacing(14);
-    box->addWidget(start,0,Qt::AlignCenter);
+    auto* create=new QPushButton("Neue Mindmap");
+    create->setObjectName("new");
+    create->setCursor(Qt::PointingHandCursor);
+    QObject::connect(create,&QPushButton::clicked,fresh,&QAction::trigger);
+    auto* both=new QHBoxLayout;
+    both->setSpacing(10);
+    both->addStretch();
+    both->addWidget(start);
+    both->addWidget(create);
+    both->addStretch();
+    box->addLayout(both);
     box->addWidget(label("Oder eine .mm-Datei hierher ziehen","hint"),0,Qt::AlignCenter);
     box->addStretch();
     return page;
@@ -101,6 +117,8 @@ const char* windowCss = R"QSS(
     QPushButton:hover { background: #05665e; }
     QPushButton:focus { border: 2px solid #73bcb3; padding: 8px 22px; }
     QPushButton:pressed { background: #04544d; }
+    QPushButton#new { background:#e4f2f1; color:#075e56; }
+    QPushButton#new:hover { background:#d2eae7; }
 )QSS";
 } // namespace
 
@@ -108,7 +126,7 @@ Window::Window() {
     setWindowTitle("Mapamora");
     setWindowIcon(symbolIcon(Symbol::Brand));
     setAcceptDrops(true);
-    setMinimumSize(580,360);
+    setMinimumSize(720,360);
     const auto room = screen()->availableGeometry().size();
     resize(std::min(1360,int(room.width()*.91)),std::min(920,int(room.height()*.91)));
 
@@ -147,26 +165,39 @@ Window::Window() {
     auto* open = action("Öffnen",{QKeySequence::Open},[this]{chooseFile();},false);
     open->setIcon(symbolIcon(Symbol::Folder));
     row->addWidget(tool(open,true));
+    auto* fresh=action("Neue Mindmap",{QKeySequence::New},[this]{newMap();},false);
+    auto* store=action("Speichern",{QKeySequence::Save},[this]{save();});
+    store->setIcon(symbolIcon(Symbol::Save));
+    row->addWidget(tool(store,true));
+    auto* saveAs=action("Speichern unter …",{QKeySequence("Ctrl+Shift+S")},[this]{save(true);});
+    row->addWidget(separator());
+    auto* change=action("Knoten bearbeiten",{QKeySequence("F2"),QKeySequence("Alt+Return")},[this]{edit();});
+    change->setIcon(symbolIcon(Symbol::Edit));
+    row->addWidget(tool(change));
+    auto* linkAction=action("Hyperlink bearbeiten",{QKeySequence("Ctrl+K")},[this]{link();});
+    linkAction->setIcon(symbolIcon(Symbol::Link));
+    row->addWidget(tool(linkAction));
+    auto* arrowAction=action("Pfeil zum zuletzt gewählten Knoten",{QKeySequence("Ctrl+L")},[this]{arrow();});
+    arrowAction->setIcon(symbolIcon(Symbol::Arrow));
+    row->addWidget(tool(arrowAction));
     filename = label({},"filename");
     filename->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
     row->addWidget(filename,1);
 
-    auto* smaller = action("Verkleinern",{QKeySequence("Ctrl+-"),QKeySequence("-"),QKeySequence("Alt+Down")},[this]{view->zoomBy(1/1.2);});
+    auto* smaller = action("Verkleinern",{QKeySequence("Ctrl+-"),QKeySequence("Alt+Down")},[this]{view->zoomBy(1/1.2);});
     smaller->setIcon(symbolIcon(Symbol::Minus));
     row->addWidget(tool(smaller));
-    auto* reset = action("Originalgröße",{QKeySequence("1"),QKeySequence("Ctrl+1")},[this]{view->actualSize();});
+    auto* reset = action("Originalgröße",{QKeySequence("Ctrl+1")},[this]{view->actualSize();});
     scale = tool(reset);
     scale->setToolButtonStyle(Qt::ToolButtonTextOnly);
     scale->setFixedWidth(65);
     row->addWidget(scale);
-    auto* larger = action("Vergrößern",{QKeySequence("Ctrl++"),QKeySequence("+"), QKeySequence("="), QKeySequence("Alt+Up")},[this]{view->zoomBy(1.2);});
+    auto* larger = action("Vergrößern",{QKeySequence("Ctrl++"),QKeySequence("Ctrl+="), QKeySequence("Alt+Up")},[this]{view->zoomBy(1.2);});
     larger->setIcon(symbolIcon(Symbol::Plus));
     row->addWidget(tool(larger));
-    auto* fitAction = action("Einpassen",{QKeySequence("Ctrl+0"),QKeySequence("0"),QKeySequence("F")},[this]{view->fitMap();});
+    auto* fitAction = action("Einpassen",{QKeySequence("Ctrl+0")},[this]{view->fitMap();});
     fitAction->setIcon(symbolIcon(Symbol::Fit));
-    fitAction->setCheckable(true);
-    fit = tool(fitAction,true);
-    row->addWidget(fit);
+    row->addWidget(tool(fitAction,true));
     row->addSpacing(4);
     row->addWidget(separator());
 
@@ -176,9 +207,31 @@ Window::Window() {
     more->setToolTip("Menü");
     more->setPopupMode(QToolButton::InstantPopup);
     auto* menu = new QMenu(this);
-    menu->addAction(open);
+    menu->addActions({fresh,open,store,saveAs});
     menu->addSeparator();
-    menu->addAction(action("Knotentext kopieren",{QKeySequence::Copy},[this]{view->copyText();}));
+    undoAction=action("Rückgängig",{QKeySequence::Undo},[this]{view->undo();});
+    redoAction=action("Wiederholen",{QKeySequence("Ctrl+Y"),QKeySequence("Ctrl+Shift+Z")},[this]{view->redo();});
+    menu->addActions({undoAction,redoAction});
+    auto* editMenu=menu->addMenu("Knoten");
+    editMenu->addAction(change);
+    editMenu->addAction(action("Unterknoten einfügen",{QKeySequence("Ins")},[this]{edit({},true);}));
+    editMenu->addAction(action("Knoten danach",{QKeySequence("Return"),QKeySequence("Enter")},
+                               [this]{edit({},true,Placement::After);}));
+    editMenu->addAction(action("Knoten davor",{QKeySequence("Shift+Return"),QKeySequence("Shift+Enter")},
+                               [this]{edit({},true,Placement::Before);}));
+    eraseAction=action("Löschen",{QKeySequence("Del")},[this]{eraseNode();});
+    editMenu->addAction(eraseAction);
+    editMenu->addAction(action("Knotentext kopieren",{QKeySequence::Copy},[this]{view->copyText();}));
+    editMenu->addSeparator();
+    editMenu->addAction(linkAction);
+    followAction=action("Hyperlink öffnen",{QKeySequence("Ctrl+Return"),QKeySequence("Ctrl+Enter")},[this]{follow();});
+    editMenu->addAction(followAction);
+    editMenu->addAction(arrowAction);
+    auto* arrows=editMenu->addMenu("Pfeil entfernen");
+    connect(arrows,&QMenu::aboutToShow,this,[this,arrows]{fillArrows(arrows);});
+    view->typing=[this](const QString& text){edit(text);};
+    view->context=[editMenu](const QPoint& point){editMenu->popup(point);};
+    menu->addSeparator();
     auto* fold = action("Zweig umschalten",{},[this]{view->toggleSelected();});
     fold->setText("Zweig umschalten\tLeertaste");
     menu->addAction(fold);
@@ -188,23 +241,29 @@ Window::Window() {
     menu->addAction(reset);
     menu->addAction(action("Zur Wurzel",{QKeySequence("Home")},[this]{view->centerRoot();}));
     menu->addAction(action("Vollbild",{QKeySequence("F11")},[this]{toggleFullscreen();},false));
-    action("Vollbild verlassen",{QKeySequence("Esc")},[this]{if (isFullScreen()) showNormal();},false);
+    action("Vollbild verlassen",{QKeySequence("Esc")},[this]{if (!view->sources().empty()) view->clearSelectionGroup(); else if (isFullScreen()) showNormal();},false);
     menu->addSeparator();
     menu->addAction(action("Bedienung",{QKeySequence("F1")},[this] {
         QMessageBox::information(this,"Mapamora · Bedienung",
-            "Mausrad oder + / −    Am Zeiger bzw. in der Mitte zoomen\n"
-            "Hintergrund ziehen    Map verschieben\n"
-            "0 oder F    Ganze Map einpassen\n1    Originalgröße\n"
-            "Pfeiltasten    Zwischen Knoten wechseln\nPos1    Zur Wurzel\n"
-            "Doppelklick oder Leertaste    Zweig auf- und zuklappen\n"
-            "Doppelklick auf den Hintergrund    Einpassen\n"
-            "Kopierbefehl    Ausgewählten Knotentext kopieren\n"
-            "F11    Vollbild umschalten\n\nDie Originaldatei bleibt unverändert.");
+            "F2    Knoten bearbeiten    ·    Tippen ersetzt den Text\n"
+            "Einfg    Unterknoten    ·    Enter    Knoten danach\n"
+            "Umschalt+Enter    Knoten davor, im Text Zeilenumbruch\n"
+            "Entf    Löschen    ·    Strg+Z / Strg+Y    Rückgängig / Wiederholen\n"
+            "Strg+K    Hyperlink ändern    ·    Strg+Enter    Link öffnen\n"
+            "Strg+L    Pfeil setzen. Erst Quelle, dann Strg+Klick aufs Ziel.\n"
+            "Rechtsklick    Knotenmenü mit „Pfeil entfernen“\n\n"
+            "Pfeiltasten    Navigieren    ·    Pos1    Zur Wurzel\n"
+            "Leertaste oder Doppelklick    Zweig umschalten\n"
+            "Mausrad    Zoomen    ·    Hintergrund ziehen    Verschieben\n"
+            "Strg+0    Einmal einpassen    ·    Strg+1    100 %    ·    F11    Vollbild\n\n"
+            "Strg+N    Neu    ·    Strg+O    Öffnen    ·    Strg+S    Speichern\n"
+            "Strg+Umschalt+S    Speichern unter …\n"
+            "Beim Überschreiben bleibt der letzte Stand als .mm.bak erhalten.");
     },false));
     menu->addAction(action("Über Mapamora",{},[this] {
         QMessageBox::about(this,"Über Mapamora",
             QStringLiteral("<b>Mapamora " MAPAMORA_VERSION "</b><br>For the love of ideas.<p>"
-                           "Schreibgeschützter Viewer für einfache FreeMind-1.0.1-Maps.</p>Qt %1").arg(qVersion()));
+                           "Editor für einfache FreeMind-1.0.1-Maps.</p>Qt %1").arg(qVersion()));
     },false));
     menu->addSeparator();
     menu->addAction(action("Beenden",{QKeySequence("Ctrl+Q")},[this]{close();},false));
@@ -212,7 +271,7 @@ Window::Window() {
     row->addWidget(more);
     column->addWidget(bar);
 
-    stack->addWidget(welcome(open));
+    stack->addWidget(welcome(open,fresh));
     stack->addWidget(view);
     column->addWidget(stack,1);
     auto* status = new QFrame;
@@ -228,10 +287,8 @@ Window::Window() {
     info = label({},"notice");
     info->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
     bottom->addWidget(info,1);
-    auto* lock = new QLabel;
-    lock->setPixmap(symbolIcon(Symbol::Lock).pixmap(15,15));
-    bottom->addWidget(lock);
-    bottom->addWidget(label("Nur Lesen","status"));
+    state=label({},"status");
+    bottom->addWidget(state);
     column->addWidget(status);
 
     view->changed = [this]{ refresh(); };
@@ -239,23 +296,295 @@ Window::Window() {
     qApp->installEventFilter(this);
 }
 
-void Window::refresh() {
-    const auto& doc = view->document();
-    const int count = doc.count();
-    for (auto* a : mapActions) a->setEnabled(count > 0);
-    scale->setText(count ? QString("%1 %").arg(qRound(view->zoom()*100)) : QString("—"));
-    fit->defaultAction()->setChecked(count && view->fitsWindow());
-    if (!count) {
-        details->setText("FreeMind 1.0.1");
+namespace {
+class Editor final : public QPlainTextEdit {
+public:
+    bool saveNow=false;
+    void keyPressEvent(QKeyEvent* e) override {
+        if (e->key()==Qt::Key_Escape) { static_cast<QDialog*>(window())->reject(); return; }
+        if (e->matches(QKeySequence::Save) ||
+            ((e->key()==Qt::Key_Return || e->key()==Qt::Key_Enter) && !(e->modifiers()&Qt::ShiftModifier))) {
+            saveNow=e->matches(QKeySequence::Save);
+            static_cast<QDialog*>(window())->accept();
+            return;
+        }
+        QPlainTextEdit::keyPressEvent(e);
+    }
+};
+}
+
+void Window::edit(const QString& typed,bool create,Placement where) {
+    const auto& d=view->document();
+    const auto index=view->selected();
+    if (index<0) return;
+    const auto& n=d.nodes[index];
+    if (!index) where=Placement::Child;
+    if ((!create && !n.editable()) || (create && d.nodes[where==Placement::Child?index:n.parent].encrypted)) {
+        QMessageBox::information(this,"Geschützter Inhalt",
+            "Rich-Text-Beschriftungen und verschlüsselte Inhalte bleiben im Original erhalten. "
+            "Mapamora bearbeitet in dieser Version nur einfache Texte.");
         return;
     }
-    const auto branches = doc.nodes.front().children.size();
-    QString msg = QString("FreeMind %1    ·    %2 Knoten    ·    ").arg(doc.version).arg(count);
-    msg += branches == 1 ? "1 Hauptast" : QString("%1 Hauptäste").arg(qulonglong(branches));
-    if (view->visibleCount() != count) msg += QString("    ·    %1 sichtbar").arg(view->visibleCount());
+    const auto title=!create?"Knoten bearbeiten":where==Placement::Child?"Unterknoten einfügen":
+                     where==Placement::Before?"Knoten davor einfügen":"Knoten danach einfügen";
+    QDialog panel(this,Qt::Dialog|Qt::FramelessWindowHint);
+    panel.setObjectName("editor");
+    panel.setWindowTitle(title);
+    panel.setStyleSheet(
+        "QDialog#editor { background:#f6faf9; border: 2px solid #08796f; }"
+        "QLabel { color:#435862; font-size:12px; } QLabel#caption {font-weight:600; color:#075d56; font-size:13px;}"
+        "QPlainTextEdit { background:white; color:#18242c; border:1px solid #b6d2cf; padding:4px;"
+        "font-size:15px; selection-background-color:#05776f; selection-color:white; }"
+        "QPushButton { background:#e5efee; color:#154540; border:0; border-radius:4px; padding:6px 12px; }"
+        "QPushButton#ok {background:#07786e; color:white;} QPushButton:hover {background:#c9e6e3;}"
+        "QPushButton#ok:hover {background:#005e58;}");
+    auto* layout=new QVBoxLayout(&panel);
+    layout->setContentsMargins(12,10,12,10);
+    layout->addWidget(label(title,"caption"));
+    auto* field=new Editor;
+    field->setAccessibleName(title);
+    field->setTabChangesFocus(true);
+    field->setAcceptDrops(false);
+    const auto text=!typed.isNull()?typed:create?QString():n.text;
+    field->setPlainText(text);
+    field->moveCursor(QTextCursor::End);
+    layout->addWidget(field);
+    auto* buttons=new QHBoxLayout;
+    buttons->addWidget(label("Umschalt+Enter für Zeilenumbruch","hint"));
+    buttons->addStretch();
+    auto* cancel=new QPushButton("Abbrechen");
+    auto* ok=new QPushButton("OK");
+    ok->setObjectName("ok");
+    ok->setDefault(true);
+    buttons->addWidget(cancel);
+    buttons->addWidget(ok);
+    layout->addLayout(buttons);
+    connect(cancel,&QPushButton::clicked,&panel,&QDialog::reject);
+    connect(ok,&QPushButton::clicked,&panel,&QDialog::accept);
+    const auto loc=view->viewport()->mapToGlobal(view->mapFromScene(view->nodeBounds(index).topLeft()));
+    auto* monitor=QGuiApplication::screenAt(loc);
+    const auto room=(monitor?monitor:screen())->availableGeometry().adjusted(6,6,-6,-6);
+    const auto width=std::min(room.width(),text.size()>100?600:480);
+    const auto lines=std::min(16,int(text.count('\n')+text.size()/54));
+    panel.resize(width,std::min(room.height(),133+lines*21));
+    panel.move(std::clamp(loc.x()-16,room.x(),std::max(room.x(),room.right()-panel.width())),
+               std::clamp(loc.y()-39,room.y(),std::max(room.y(),room.bottom()-panel.height())));
+    field->setFocus();
+    if (panel.exec()!=QDialog::Accepted) return;
+    const auto value=field->toPlainText();
+    if (!create && typed.isNull() && !field->document()->isModified()) {
+        if (field->saveNow) save();
+        return;
+    }
+    int next=index;
+    const auto bytes=create?d.insert(index,where,value,next):d.rename(index,value);
+    view->apply(bytes,next);
+    if (field->saveNow) save();
+}
+void Window::eraseNode() {
+    const auto& d=view->document();
+    const auto index=view->selected();
+    if (index<=0) return;
+    const auto& n=d.nodes[index];
+    const int count=n.after-index;
+    if (count>1 || !n.editable()) {
+        QMessageBox box(QMessageBox::Question,"Zweig löschen",
+            count>1?QString("Diesen Zweig mit %1 Knoten löschen?").arg(count):
+                    QString("Diesen Knoten mit Zusatzinhalten löschen?"),QMessageBox::NoButton,this);
+        auto* remove=box.addButton("Löschen",QMessageBox::DestructiveRole);
+        box.setDefaultButton(box.addButton("Abbrechen",QMessageBox::RejectRole));
+        box.exec();
+        if (box.clickedButton()!=remove) return;
+    }
+    int next=n.parent;
+    for (int i:d.nodes[n.parent].children) {
+        if (d.nodes[i].left!=n.left || i==index) continue;
+        if (i>index) { next=i-count; break; }
+        next=i;
+    }
+    view->apply(d.remove(index),next);
+}
+void Window::link() {
+    const auto& d=view->document();
+    const int index=view->selected();
+    if (index<0) return;
+    if (d.nodes[index].encrypted) {
+        QMessageBox::information(this,"Hyperlink","Dieser Knoten ist verschlüsselt.");
+        return;
+    }
+    QInputDialog input(this);
+    input.setInputMode(QInputDialog::TextInput);
+    input.setWindowTitle("Hyperlink bearbeiten");
+    input.setLabelText("Adresse oder #Knoten-ID eingeben. Leer lassen entfernt den Link.");
+    input.setTextValue(d.nodes[index].link);
+    input.setOkButtonText("Übernehmen");
+    input.setCancelButtonText("Abbrechen");
+    input.resize(540,input.sizeHint().height());
+    if (input.exec()==QDialog::Accepted)
+        view->apply(d.setLink(index,input.textValue().trimmed()),index);
+}
+void Window::follow() {
+    const auto& d=view->document();
+    const auto link=d.nodes[view->selected()].link;
+    if (link.isEmpty()) return;
+    if (link.startsWith('#')) {
+        const auto target=d.ids.value(link.mid(1),-1);
+        if (target>=0) view->jump(target);
+        else QMessageBox::information(this,"Hyperlink","Zielknoten nicht gefunden.");
+        return;
+    }
+    const QUrl url(link);
+    if (!url.isValid() || !QStringList{"https","http","mailto"}.contains(url.scheme())) {
+        QMessageBox::information(this,"Hyperlink","Diese Adresse bleibt gespeichert. "
+           "Mapamora öffnet nur Webadressen, E-Mail-Adressen und interne Verweise auf Knoten.");
+        return;
+    }
+    QMessageBox box(QMessageBox::Question,"Hyperlink öffnen",{},QMessageBox::NoButton,this);
+    box.setTextFormat(Qt::PlainText);
+    box.setText("Mit der Standardanwendung öffnen?\n\n"+url.toString(QUrl::FullyEncoded));
+    auto* open=box.addButton("Öffnen",QMessageBox::AcceptRole);
+    box.setDefaultButton(box.addButton("Abbrechen",QMessageBox::RejectRole));
+    box.exec();
+    if (box.clickedButton()==open && !QDesktopServices::openUrl(url))
+        QMessageBox::warning(this,"Hyperlink","Die Adresse konnte nicht geöffnet werden.");
+}
+void Window::arrow() {
+    const auto& d=view->document();
+    const auto target=view->selected();
+    if (view->sources().empty()) {
+        QMessageBox::information(this,"Knoten verbinden",
+            "Quelle anklicken und das Ziel mit Strg+Klick hinzufügen. Dann Strg+L drücken.\n\n"
+            "Bei mehreren Quellen zeigen alle Pfeile zum zuletzt gewählten Knoten.");
+        return;
+    }
+    if (!view->apply(d.connectNodes(view->sources(),target),target))
+        view->clearSelectionGroup();
+}
+void Window::fillArrows(QMenu* menu) {
+    menu->clear();
+    const auto& d=view->document();
+    const int index=view->selected();
+    if (index<0) return;
+    for (int i=0;i<d.count();++i) {
+        const auto& n=d.nodes[i];
+        for (int j=0;j<int(n.arrows.size());++j) {
+            const auto& a=n.arrows[j];
+            const int to=d.ids.value(a.destination,-1);
+            if (i!=index && to!=index) continue;
+            auto title=(n.text.left(34)+" → "+(to>=0?d.nodes[to].text.left(34):a.destination)).simplified();
+            title.replace("&","&&");
+            menu->addAction(title,this,[this,i,j,index]{
+                view->apply(view->document().removeArrow(i,j),index);
+            });
+        }
+    }
+    if (menu->actions().isEmpty()) menu->addAction("Keine Pfeile an diesem Knoten")->setEnabled(false);
+}
+
+bool Window::mayLeave() {
+    if (!view->dirty()) return true;
+    QMessageBox box(QMessageBox::Question,"Ungespeicherte Änderungen",{},QMessageBox::NoButton,this);
+    box.setTextFormat(Qt::PlainText);
+    box.setText(QString("Änderungen an „%1“ speichern?").arg(currentPath.isEmpty()?"Neue Mindmap":QFileInfo(currentPath).fileName()));
+    auto* yes=box.addButton("Speichern",QMessageBox::AcceptRole);
+    auto* no=box.addButton("Verwerfen",QMessageBox::DestructiveRole);
+    box.addButton("Abbrechen",QMessageBox::RejectRole);
+    box.setDefaultButton(yes);
+    box.exec();
+    if (box.clickedButton()==no) return true;
+    return box.clickedButton()==yes && save();
+}
+void Window::closeEvent(QCloseEvent* e) {
+    if (mayLeave()) e->accept(); else e->ignore();
+}
+
+bool Window::save(bool as) {
+    if (!view->document().count()) return false;
+    QString target=currentPath;
+    if (as || target.isEmpty()) {
+        QFileDialog dialog(this,"Mindmap speichern",target.isEmpty()?"Mindmap.mm":target,"FreeMind (*.mm)");
+        dialog.setAcceptMode(QFileDialog::AcceptSave);
+        dialog.setDefaultSuffix("mm");
+        if (dialog.exec()!=QDialog::Accepted || dialog.selectedFiles().isEmpty()) return false;
+        target=dialog.selectedFiles().first();
+        if (QFileInfo(target).suffix().compare("mm",Qt::CaseInsensitive)!=0) {
+            QMessageBox::warning(this,"Speichern","Bitte einen Dateinamen mit der Endung .mm wählen.");
+            return false;
+        }
+    }
+    QByteArray expected;
+    if (!currentPath.isEmpty() && (target==currentPath || QFileInfo(target)==QFileInfo(currentPath)))
+        expected=view->savedBytes();
+    else if (QFileInfo::exists(target)) {
+        QFile file(target);
+        if (!file.open(QIODevice::ReadOnly) || file.size()>16*1024*1024) {
+            QMessageBox::warning(this,"Speichern","Die Zieldatei kann nicht gesichert werden.");
+            return false;
+        }
+        expected=file.readAll();
+        if (expected.isNull()) expected=QByteArray("");
+    }
+    QString error;
+    if (!writeMap(target,view->document().xml,expected,error)) {
+        QMessageBox box(QMessageBox::Warning,"Speichern fehlgeschlagen",{},QMessageBox::Ok,this);
+        box.setTextFormat(Qt::PlainText);
+        box.setText(error);
+        box.exec();
+        return false;
+    }
+    currentPath=QFileInfo(target).absoluteFilePath();
+    view->markSaved();
+    return true;
+}
+
+void Window::newMap() {
+    if (!mayLeave()) return;
+    Document d;
+    QString error;
+    if (!parseMap(Document::blank(),d,error)) return;
+    currentPath.clear();
+    stack->setCurrentWidget(view);
+    view->showMap(std::move(d),true);
+    view->setFocus();
+}
+
+void Window::refresh() {
+    const auto& doc=view->document();
+    const int count=doc.count();
+    for (auto* a:mapActions) a->setEnabled(count>0);
+    undoAction->setEnabled(view->canUndo());
+    redoAction->setEnabled(view->canRedo());
+    eraseAction->setEnabled(view->selected()>0 && view->sources().empty());
+    followAction->setEnabled(count && !doc.nodes[view->selected()].link.isEmpty());
+    scale->setText(count?QString("%1 %").arg(qRound(view->zoom()*100)):QString("—"));
+    if (!count) {
+        details->setText("FreeMind 1.0.1");
+        state->setText("Mapamora " MAPAMORA_VERSION);
+        return;
+    }
+    const auto title=(currentPath.isEmpty()?QString("Neue Mindmap"):QFileInfo(currentPath).fileName())+
+                     (view->dirty()?" *":"");
+    if (filename->text()!=title) {
+        filename->setText(title);
+        setWindowTitle(title+" — Mapamora");
+    }
+    filename->setToolTip(currentPath.toHtmlEscaped().prepend("<p>").append("</p>"));
+    QString msg=QString("FreeMind %1    ·    %2 Knoten").arg(doc.version).arg(count);
+    if (view->visibleCount()!=count) msg+=QString("    ·    %1 sichtbar").arg(view->visibleCount());
     details->setText(msg);
-    info->setText(doc.simplified ? "    ·    Vereinfachte Ansicht" : "");
-    info->setToolTip(doc.simplified ? "Formatierungen oder Zusatzinhalte werden teilweise ausgelassen." : "");
+    if (!view->sources().empty()) {
+        info->setText(QString("    ·    Strg+L verbindet %1 mit dem türkis markierten Ziel")
+                 .arg(view->sources().size()==1?"die Quelle":"die Quellen"));
+    } else {
+        const auto& n=doc.nodes[view->selected()];
+        info->setText(!n.link.isEmpty()?"    ·    Strg+Enter    "+n.link:
+            doc.simplified?"    ·    Vereinfachte Ansicht    ·    F1 Hilfe":
+            "    ·    F2 Bearbeiten    ·    Einfg Unterknoten    ·    Enter Geschwisterknoten");
+    }
+    info->setToolTip(doc.simplified?"Formatierungen und Zusatzinhalte werden vereinfacht angezeigt.":"");
+    state->setText(view->dirty()?"Ungespeichert":"Gespeichert");
+    const QString style=view->dirty()?"color:#a6551a; font-weight:600;":"color:#07786e;";
+    if (state->styleSheet()!=style) state->setStyleSheet(style);
 }
 
 void Window::chooseFile() {
@@ -264,6 +593,7 @@ void Window::chooseFile() {
     if (!path.isEmpty()) openFile(path);
 }
 bool Window::openFile(const QString& path, bool report) {
+    if (!mayLeave()) return false;
     Document doc;
     QString error;
     if (!loadMap(path,doc,error)) {
@@ -277,9 +607,6 @@ bool Window::openFile(const QString& path, bool report) {
     }
     const QFileInfo file(path);
     currentPath = file.absoluteFilePath();
-    filename->setText(file.fileName());
-    filename->setToolTip(currentPath.toHtmlEscaped().prepend("<p>").append("</p>"));
-    setWindowTitle(file.fileName()+" — Mapamora");
     stack->setCurrentWidget(view);
     view->showMap(std::move(doc));
     view->setFocus();

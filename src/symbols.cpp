@@ -40,6 +40,16 @@ void drawSymbol(QPainter& p, Symbol symbol, const QRectF& rect, QColor color) {
         path.moveTo(2.5,19); path.lineTo(5.5,10.5); path.lineTo(22,10.5);
         path.lineTo(19.3,19); path.closeSubpath(); p.drawPath(path);
         break;
+    case Symbol::Save:
+        path.moveTo(3,3); path.lineTo(17,3); path.lineTo(21,7); path.lineTo(21,21);
+        path.lineTo(3,21); path.closeSubpath(); p.drawPath(path);
+        p.drawRect(QRectF(8,3,7,6)); p.drawRect(QRectF(7,14,10,7)); break;
+    case Symbol::Arrow:
+        dot(4,17,2.4); path.moveTo(6,16); path.cubicTo(13,16,10,7,21,7); p.drawPath(path);
+        line(17,3,21,7); line(17,11,21,7); break;
+    case Symbol::Edit:
+        path.moveTo(3,21); path.lineTo(4,15); path.lineTo(16,3); path.lineTo(21,8);
+        path.lineTo(9,20); path.closeSubpath(); p.drawPath(path); line(13,6,18,11); break;
     case Symbol::Plus: line(12,5,12,19); [[fallthrough]];
     case Symbol::Minus: line(5,12,19,12); break;
     case Symbol::Fit:

@@ -7,6 +7,7 @@
 #include <QGraphicsScene>
 #include <QKeyEvent>
 #include <QMouseEvent>
+#include <QMessageBox>
 #include <QNativeGestureEvent>
 #include <QPainter>
 #include <QPainterPath>
@@ -53,7 +54,7 @@ public:
     const int index;
     qreal heightNeeded = 0;
     bool active = false;
-    bool hover = false;
+    bool hover = false, secondary=false;
     QRectF body;
     QRectF marker;
     QTextLayout label;
@@ -110,18 +111,19 @@ public:
         p->save();
         p->setRenderHint(QPainter::Antialiasing);
         p->setRenderHint(QPainter::TextAntialiasing);
-        const QColor fill = active ? QColor("#d7eeeb") : hover ? QColor("#ebf5f4") : Qt::white;
+        const QColor fill = secondary ? QColor("#ffebd4") : active ? QColor("#d7eeeb") : hover ? QColor("#ebf5f4") : Qt::white;
         if (!index) {
             p->setPen(QPen(active ? accent : QColor("#61717b"),1.4));
             p->setBrush(fill);
             p->drawEllipse(body);
         } else {
-            if (active || hover) {
+            if (active || hover || secondary) {
                 p->setPen(Qt::NoPen);
                 p->setBrush(fill);
                 p->drawRoundedRect(body,3,3);
             }
-            p->setPen(QPen(active ? accent : edge,active ? 1.6 : 1));
+            else p->fillRect(body,Qt::white);
+            p->setPen(QPen(secondary ? QColor("#d88332") : active ? accent : edge,active || secondary ? 1.6 : 1));
             p->drawLine(body.bottomLeft(),body.bottomRight());
         }
         if (!marker.isEmpty()) {
@@ -158,7 +160,12 @@ MapView::MapView(QWidget* parent) : QGraphicsView(parent) {
 
 void MapView::notify() { if (changed) changed(); }
 
-void MapView::showMap(Document value) {
+void MapView::showMap(Document value,bool fresh) {
+    saved=fresh?QByteArray():value.xml;
+    dirtyFlag=fresh;
+    past.clear();
+    future.clear();
+    extra.clear();
     canvas.clear();
     items.clear();
     doc = std::move(value);
@@ -166,6 +173,128 @@ void MapView::showMap(Document value) {
     preferred.assign(doc.nodes.size(),-1);
     buildScene();
     fitMap();
+}
+
+void MapView::markSaved() {
+    saved=doc.xml;
+    dirtyFlag=false;
+    notify();
+}
+
+void MapView::restore(Document value,int next,bool reveal) {
+    // Keep the viewport steady for insert/delete. When a branch changes
+    // height, pin the same visible node to its prior position.
+    const auto center=mapToScene(viewport()->rect().center());
+    const bool pin=doc.count()==value.count() && next==current;
+    const auto oldPosition=nodeBounds(current).center();
+    canvas.clear();
+    extra.clear();
+    doc=std::move(value);
+    dirtyFlag=doc.xml!=saved;
+    current=next>=0 && next<doc.count()?next:0;
+    for (int p=doc.nodes[current].parent;p>=0;p=doc.nodes[p].parent)
+        if (doc.nodes[p].folded) current=p;
+    buildScene();
+    preferred.assign(doc.nodes.size(),-1);
+    for (int i=current;i>0;i=doc.nodes[i].parent) preferred[doc.nodes[i].parent]=i;
+    centerOn(pin ? center+(nodeBounds(current).center()-oldPosition) : center);
+    if (reveal) ensureVisible(items[current],18,18);
+    notify();
+}
+
+bool MapView::apply(QByteArray bytes,int next,bool reveal) {
+    if (bytes==doc.xml) return false;
+    Document result;
+    QString error;
+    if (!parseMap(bytes,result,error)) {
+        QMessageBox::warning(this,"Änderung nicht übernommen",error);
+        return false;
+    }
+    past.push_back({doc.xml,current});
+    future.clear();
+    const auto limit=std::clamp<qsizetype>((64*1024*1024)/std::max<qsizetype>(1,bytes.size()),4,100);
+    while (past.size()>size_t(limit)) past.pop_front();
+    restore(std::move(result),next,reveal);
+    return true;
+}
+void MapView::history(std::deque<State>& from,std::deque<State>& to) {
+    if (from.empty()) return;
+    Document result;
+    QString error;
+    if (!parseMap(from.back().xml,result,error)) return;
+    to.push_back({doc.xml,current});
+    const auto index=from.back().selected;
+    from.pop_back();
+    restore(std::move(result),index,true);
+}
+void MapView::undo() { history(past,future); }
+void MapView::redo() { history(future,past); }
+
+void MapView::jump(int index) {
+    if (index<0 || index>=doc.count()) return;
+    if (!items[index]) {
+        Document expanded=doc;
+        for (int p=doc.nodes[index].parent;p>=0;p=doc.nodes[p].parent) {
+            if (!expanded.nodes[p].folded) continue;
+            QString error;
+            if (!parseMap(expanded.fold(p),expanded,error)) return;
+        }
+        apply(expanded.xml,index);
+    }
+    select(index,true);
+    centerOn(nodeBounds(index).center());
+}
+
+void MapView::drawArrows() {
+    auto head=[&](QPointF end,QPointF control,const QColor& color) {
+        QLineF axis(end,control);
+        if (axis.length()<1) return;
+        axis.setLength(10);
+        auto normal=axis.normalVector();
+        normal.setLength(4.5);
+        const auto d=normal.p2()-normal.p1();
+        QPolygonF shape{end,axis.p2()+d,axis.p2()-d};
+        auto* tip=canvas.addPolygon(shape,Qt::NoPen,QBrush(color));
+        tip->setZValue(.6);
+        bounds=bounds.united(tip->sceneBoundingRect());
+    };
+    for (int i=0;i<doc.count();++i) if (items[i]) {
+        const auto& src=doc.nodes[i];
+        for (const auto& a:src.arrows) {
+            const int j=doc.ids.value(a.destination,-1);
+            if (j<0 || !items[j] || i==j) continue;
+            const auto one=nodeBounds(i), two=nodeBounds(j);
+            const qreal dy=std::abs(one.center().y()-two.center().y());
+            const qreal direction=src.left?-1:1;
+            QPointF p,q,c1,c2;
+            if (src.left==doc.nodes[j].left && dy>=22 && i && j) {
+                const auto px=src.left?one.left():one.right();
+                const auto qx=src.left?two.left():two.right();
+                p={px+direction*2,one.center().y()};
+                q={qx+direction*2,two.center().y()};
+                const auto flank=(src.left?std::min(px,qx):std::max(px,qx))+
+                                  direction*std::clamp(34+dy*.43,48.,170.);
+                c1={flank,p.y()}; c2={flank,q.y()};
+            } else {
+                const bool up=one.center().y()+two.center().y()<=0;
+                const auto side=up?-1.:1.;
+                p={one.center().x(),(up?one.top():one.bottom())+side*2};
+                q={two.center().x(),(up?two.top():two.bottom())+side*2};
+                const auto y=(up?std::min(p.y(),q.y()):std::max(p.y(),q.y()))+
+                              side*std::clamp(std::abs(p.x()-q.x())*.27,48.,200.);
+                c1={p.x(),y}; c2={q.x(),y};
+            }
+            QColor color(a.color);
+            if (!color.isValid()) color=accent;
+            QPainterPath curve(p);
+            curve.cubicTo(c1,c2,q);
+            auto* path=canvas.addPath(curve,QPen(color,1.7,Qt::SolidLine,Qt::RoundCap));
+            path->setZValue(.5);
+            bounds=bounds.united(path->sceneBoundingRect());
+            if (a.startHead) head(p,c1,color);
+            if (a.endHead) head(q,c2,color);
+        }
+    }
 }
 
 qreal MapView::groupHeight(int index, bool left) const {
@@ -203,6 +332,7 @@ void MapView::buildScene() {
             item->heightNeeded = std::max({item->body.height(),groupHeight(i,false),groupHeight(i,true)});
     }
     place(0,-items[0]->body.width()/2,0);
+    drawArrows();
     canvas.setSceneRect(bounds.adjusted(-8,-8,8,8));
     updateRange();
 }
@@ -247,7 +377,6 @@ void MapView::updateRange() {
 }
 
 void MapView::fitMap() {
-    autoFit = true;
     if (bounds.isEmpty() || viewport()->width()<2 || viewport()->height()<2) return;
     const qreal margin = std::min(32.,std::min(viewport()->width(),viewport()->height())*.055);
     const qreal s = std::min({(viewport()->width()-2*margin)/bounds.width(),
@@ -262,7 +391,6 @@ void MapView::zoomAt(qreal scale, const QPoint& anchor) {
     if (!doc.count()) return;
     const auto focus = mapToScene(anchor);
     const qreal s = std::clamp(scale, std::min(0.06,zoom()), 6.);
-    autoFit = false;
     setTransform(QTransform::fromScale(s,s));
     updateRange();
     const auto d = QPointF(anchor) - QRectF(viewport()->rect()).center();
@@ -274,16 +402,14 @@ void MapView::actualSize() { zoomAt(1.,viewport()->rect().center()); }
 void MapView::centerRoot() {
     if (!doc.count()) return;
     select(0,false);
-    autoFit = false;
     centerOn(nodeBounds(0).center());
     notify();
 }
 void MapView::resizeEvent(QResizeEvent* e) {
     QGraphicsView::resizeEvent(e);
-    if (autoFit) fitMap(); else updateRange();
+    updateRange();
 }
 void MapView::pan(const QPointF& offset) {
-    autoFit = false;
     panRemainder += offset;
     const auto delta = panRemainder.toPoint();
     panRemainder -= delta;
@@ -318,40 +444,54 @@ int MapView::hit(const QPoint& pos) const {
     return -1;
 }
 
-void MapView::select(int index, bool reveal) {
+void MapView::clearSelectionGroup() {
+    for (int i:extra) {
+        items[i]->secondary=false;
+        items[i]->update();
+    }
+    extra.clear();
+    notify();
+}
+
+void MapView::select(int index, bool reveal,bool add) {
     if (index < 0 || index >= doc.count() || !items[index]) return;
-    if (current >= 0) {
-        items[current]->active = false;
+    if (!add) clearSelectionGroup();
+    else {
+        const auto it=std::find(extra.begin(),extra.end(),index);
+        if (it!=extra.end()) {
+            extra.erase(it);
+            items[index]->secondary=false;
+            items[index]->update();
+            notify();
+            return;
+        }
+        if (index==current && !extra.empty()) {
+            index=extra.back();
+            extra.pop_back();
+            items[index]->secondary=false;
+        } else if (current>=0 && index!=current) {
+            extra.push_back(current);
+            items[current]->secondary=true;
+        }
+    }
+    if (current>=0) {
+        items[current]->active=false;
         items[current]->update();
     }
-    current = index;
-    items[index]->active = true;
+    current=index;
+    items[index]->active=true;
     items[index]->update();
-    const int parent = doc.nodes[index].parent;
-    if (parent >= 0) preferred[parent] = index;
+    const int parent=doc.nodes[index].parent;
+    if (parent>=0) preferred[parent]=index;
     if (reveal) ensureVisible(items[index],18,18);
     notify();
 }
 
 void MapView::toggleSelected() {
-    if (current < 0 || doc.nodes[current].children.empty()) return;
-    auto& node = doc.nodes[current];
-    const QPointF oldPos = nodeBounds(current).center();
-    const auto center = mapToScene(viewport()->rect().center());
-    node.folded = !node.folded;
-    buildScene();
-    if (autoFit) fitMap();
-    else {
-        centerOn(center + (nodeBounds(current).center()-oldPos));
-        notify();
-    }
+    if (current>=0) apply(doc.fold(current),current,false);
 }
-
 void MapView::expandAll() {
-    if (doc.count() == 0) return;
-    for (auto& node : doc.nodes) node.folded = false;
-    buildScene();
-    fitMap();
+    if (current>=0) apply(doc.fold(-1),current,false);
 }
 
 void MapView::copyText() const {
@@ -413,14 +553,26 @@ void MapView::keyPressEvent(QKeyEvent* e) {
         default: break;
         }
     }
+    if (typing && current>=0 && !(e->modifiers()&(Qt::ControlModifier|Qt::AltModifier|Qt::MetaModifier))
+            && !e->text().isEmpty() && e->text().front().isPrint() && e->key()!=Qt::Key_Space) {
+        typing(e->text());
+        e->accept();
+        return;
+    }
     QGraphicsView::keyPressEvent(e);
 }
 
 void MapView::mousePressEvent(QMouseEvent* e) {
     const auto pos = e->position().toPoint();
     const int index = hit(pos);
-    if (e->button()==Qt::LeftButton && index>=0) {
-        select(index,false);
+    if (e->button()==Qt::RightButton && index>=0 && context) {
+        if (index!=current) select(index,false);
+        context(e->globalPosition().toPoint());
+        e->accept();
+    } else if (e->button()==Qt::LeftButton && index>=0) {
+        const bool ctrl=e->modifiers()&Qt::ControlModifier;
+        select(index,false,ctrl);
+        if (ctrl) { e->accept(); return; }
         const auto* item = items[index];
         if (!item->marker.isEmpty() && item->marker.adjusted(-2,-2,2,2).contains(
                 item->mapFromScene(mapToScene(pos)))) toggleSelected();

@@ -1,32 +1,50 @@
 #pragma once
-
 #include <QByteArray>
 #include <QStringList>
+#include <QHash>
 #include <vector>
 
 namespace mapamora {
+struct Arrow {
+    QString destination, id, color;
+    bool startHead = false, endHead = true;
+    qsizetype start = 0, end = 0;
+};
 
-// Index 0 is the root. FreeMind IDs are optional and are not tree indices.
 struct Node {
-    QString text;
-    QString id;
-    QString link;
+    QString text, id, link;
     QStringList icons;
     int parent = -1;
     std::vector<int> children;
-    bool left = false;
-    bool folded = false;
+    std::vector<Arrow> arrows;
+    bool left = false, folded = false, encrypted = false, rich = false;
+    bool editable() const { return !encrypted && !rich; }
+    qsizetype start = 0, openEnd = 0, closeStart = 0, end = 0;
+    bool emptyTag() const { return openEnd == end; }
+    int after = 0; // preorder index immediately following the entire subtree
 };
+
+enum class Placement { Child, After, Before };
 
 struct Document {
     QString version;
+    QByteArray xml;
     std::vector<Node> nodes;
+    QHash<QString,int> ids;
     bool simplified = false;
     int count() const { return static_cast<int>(nodes.size()); }
+    QByteArray rename(int index,const QString& text) const;
+    QByteArray setLink(int index,const QString& link) const;
+    QByteArray insert(int index,Placement placement,const QString& text,int& created) const;
+    QByteArray remove(int index) const;
+    QByteArray connectNodes(const std::vector<int>& sources,int target) const;
+    QByteArray removeArrow(int source,int number) const;
+    QByteArray fold(int index) const; // -1 expands the entire tree
+    static QByteArray blank();
 };
 
-// Transactional load: an error leaves the current document intact.
 bool parseMap(const QByteArray& data, Document& out, QString& error);
 bool loadMap(const QString& path, Document& out, QString& error);
-
+// expected: observed previous file contents, null for a new file.
+bool writeMap(const QString& path,const QByteArray& data,const QByteArray& expected,QString& error);
 } // namespace mapamora
