@@ -81,8 +81,11 @@ public:
     NodeItem(const Node& n, int i, const QFont& base,bool collapsed) : node(n), index(i) {
         const bool root = i == 0;
         auto font = base;
-        font.setPixelSize(root ? 17 : 15);
-        font.setBold(root);
+        if (!n.fontName.isEmpty() && n.fontName!="SansSerif" && n.fontName!="Dialog")
+            font.setFamily(n.fontName);
+        font.setPixelSize(n.fontSize>0?qRound(std::clamp(n.fontSize,6,96)*1.25):(root?17:15));
+        font.setBold(n.bold);
+        font.setItalic(n.italic);
         font.setHintingPreference(QFont::PreferNoHinting);
         label.setFont(font);
         QString text = n.text;
@@ -129,14 +132,16 @@ public:
         p->save();
         p->setRenderHint(QPainter::Antialiasing);
         p->setRenderHint(QPainter::TextAntialiasing);
-        const QColor fill = secondary ? QColor("#ffebd4") : active ? QColor("#d7eeeb") : hover ? QColor("#ebf5f4") : Qt::white;
+        const QColor paper(node.background), ink(node.foreground);
+        const QColor fill = paper.isValid()?paper:secondary ? QColor("#ffebd4") : active ? QColor("#d7eeeb") : hover ? QColor("#ebf5f4") : Qt::white;
         if (!index) {
             p->setPen(QPen(active ? accent : QColor("#61717b"),1.4));
             p->setBrush(fill);
             p->drawEllipse(body);
         } else {
-            if (active || hover || secondary) {
-                p->setPen(Qt::NoPen);
+            if (active || hover || secondary || paper.isValid()) {
+                p->setPen(paper.isValid() && (active || hover || secondary)
+                          ? QPen(secondary?QColor("#d88332"):accent,1.5) : QPen(Qt::NoPen));
                 p->setBrush(fill);
                 p->drawRoundedRect(body,3,3);
             }
@@ -155,7 +160,7 @@ public:
             x += iconSpace;
         }
         if (!node.link.isEmpty()) drawSymbol(*p,Symbol::Link,QRectF(x,body.center().y()-9,17,17),accent);
-        p->setPen(QColor("#18242c"));
+        p->setPen(ink.isValid()?ink:fill.lightness()<115?QColor(Qt::white):QColor("#18242c"));
         label.draw(p,origin);
         p->restore();
     }

@@ -26,6 +26,8 @@ private:
     QAction *cutAction,*undoAction,*redoAction,*eraseAction,*followAction;
     QString currentPath;
 
+    QAction *boldAction,*italicAction;
+    QToolButton* formatButton;
     QMenu* iconMenu;
     QWidget* findBar;
     QLineEdit* search;

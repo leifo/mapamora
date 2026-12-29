@@ -1,4 +1,7 @@
 #include "window.h"
+#include <QColorDialog>
+#include <QPainter>
+#include <QPixmap>
 #include "symbols.h"
 
 #include <algorithm>
@@ -175,6 +178,75 @@ Window::Window() {
     auto* change=action("Knoten bearbeiten",{QKeySequence("F2"),QKeySequence("Alt+Return")},[this]{edit();});
     change->setIcon(symbolIcon(Symbol::Edit));
     row->addWidget(tool(change));
+    auto* formatMenu=new QMenu("Format",this);
+    formatButton=new QToolButton;
+    formatButton->setText("Aa");
+    formatButton->setAccessibleName("Format");
+    formatButton->setToolTip("Schrift und Farben");
+    formatButton->setPopupMode(QToolButton::InstantPopup);
+    formatButton->setMenu(formatMenu);
+    formatButton->setFocusPolicy(Qt::NoFocus);
+    row->addWidget(formatButton);
+    auto applyStyle=[this](Style style,const QString& value) {
+        view->apply(view->document().format(view->selection(),style,value),view->selected());
+    };
+    boldAction=action("Fett",{QKeySequence("Ctrl+B")},[applyStyle](bool on){applyStyle(Style::Bold,on?"true":"false");});
+    italicAction=action("Kursiv",{QKeySequence("Ctrl+I")},[applyStyle](bool on){applyStyle(Style::Italic,on?"true":"false");});
+    for (auto* toggle:{boldAction,italicAction}) {
+        toggle->setCheckable(true);
+        auto f=toggle->font();
+        f.setBold(toggle==boldAction);
+        f.setItalic(toggle==italicAction);
+        toggle->setFont(f);
+        formatMenu->addAction(toggle);
+    }
+    formatMenu->addSeparator();
+    struct Swatch { const char *name,*ink,*paper; };
+    const Swatch colors[]={
+        {"Petrol","#07786e","#d6f1e9"},{"Blau","#21559a","#dcecff"},
+        {"Violett","#6c46a5","#eee4ff"},{"Rot","#b32637","#fbdcde"},
+        {"Orange","#aa460d","#ffe6cd"},{"Gold","#865f04","#fff0b8"},
+        {"Grau","#53616c","#e5e9ec"},{"Schwarz","#000000","#000000"},
+        {"Weiß","#ffffff","#ffffff"}
+    };
+    for (const auto style:{Style::Foreground,Style::Background}) {
+        const bool ink=style==Style::Foreground;
+        auto* choices=formatMenu->addMenu(ink?"Textfarbe":"Hintergrundfarbe");
+        choices->addAction("Standard",this,[applyStyle,style]{applyStyle(style,{});});
+        choices->addSeparator();
+        for (const auto& color:colors) {
+            const QString hex=ink?color.ink:color.paper;
+            QPixmap image(18,18);
+            image.fill(Qt::transparent);
+            {
+                QPainter painter(&image);
+                painter.setRenderHint(QPainter::Antialiasing);
+                painter.setBrush(QColor(hex));
+                painter.setPen(QColor(0,0,0,45));
+                painter.drawRoundedRect(QRectF(1,1,16,16),4,4);
+            }
+            choices->addAction(QIcon(image),color.name,this,[applyStyle,style,hex]{applyStyle(style,hex);});
+        }
+        choices->addSeparator();
+        choices->addAction(action(ink?"Eigene Textfarbe …":"Eigene Hintergrundfarbe …",
+            ink?QList<QKeySequence>{QKeySequence("Alt+Shift+F")}:QList<QKeySequence>{},
+            [this,applyStyle,ink,style]{
+                const auto& n=view->document().nodes[view->selected()];
+                QColor initial(ink?n.foreground:n.background);
+                if (!initial.isValid()) initial=ink?QColor("#18242c"):QColor(Qt::white);
+                const auto color=QColorDialog::getColor(initial,this,ink?"Textfarbe":"Hintergrundfarbe");
+                if (color.isValid()) applyStyle(style,color.name());
+            }));
+    }
+    formatMenu->addSeparator();
+    formatMenu->addAction(action("Farben und Schriftstil zurücksetzen",{},[applyStyle]{applyStyle(Style::Reset,{});}));
+    connect(formatMenu,&QMenu::aboutToShow,this,[this]{
+        if (view->selected()<0) return;
+        const auto& n=view->document().nodes[view->selected()];
+        boldAction->setChecked(n.bold);
+        italicAction->setChecked(n.italic);
+    });
+
     auto* linkAction=action("Hyperlink bearbeiten",{QKeySequence("Ctrl+K")},[this]{link();});
     linkAction->setIcon(symbolIcon(Symbol::Link));
     row->addWidget(tool(linkAction));
@@ -260,6 +332,7 @@ Window::Window() {
     editMenu->addAction(action("Nach unten verschieben",{QKeySequence("Ctrl+Down")},[this]{view->reorder(1);}));
     editMenu->addAction(action("Knotentext kopieren",{QKeySequence("Ctrl+Shift+C")},[this]{view->copyText();}));
     editMenu->addSeparator();
+    editMenu->addMenu(formatMenu);
     editMenu->addMenu(iconMenu);
     editMenu->addAction(linkAction);
     editMenu->addAction(action("Interner Link zum Ziel",{QKeySequence("Ctrl+Shift+K")},[this]{internalLink();}));
@@ -294,6 +367,7 @@ Window::Window() {
             "Strg+X / C / V    Zweig ausschneiden, kopieren, einfügen\n"
             "Strg+↑ / ↓    Zweig verschieben    ·    Ziehen mit Strg kopiert\n"
             "Alt+I    Symbol, dann ! oder Ziffer    ·    Rücktaste    Letztes Symbol entfernen\n"
+            "Strg+B / I    Fett / kursiv    ·    Alt+Umschalt+F    Textfarbe\n"
             "Strg+F    Suchen    ·    Strg+G oder F3    Weiter    ·    Umschalt+F3    Zurück\n"
             "Strg+K    Hyperlink ändern    ·    Strg+Enter    Link öffnen\n"
             "Strg+L    Pfeil setzen. Erst Quelle, dann Strg+Klick aufs Ziel.\n"
@@ -663,6 +737,9 @@ void Window::refresh() {
     const auto& doc=view->document();
     const int count=doc.count();
     for (auto* a:mapActions) a->setEnabled(count>0);
+    formatButton->setEnabled(count>0);
+    boldAction->setChecked(count && doc.nodes[view->selected()].bold);
+    italicAction->setChecked(count && doc.nodes[view->selected()].italic);
     undoAction->setEnabled(view->canUndo());
     redoAction->setEnabled(view->canRedo());
     eraseAction->setEnabled(view->selected()>0 && view->sources().empty());

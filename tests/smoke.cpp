@@ -317,6 +317,31 @@ void guiSearch(Window& window) {
     require(v->document().nodes[13].icons.contains("full-3"),"icon shortcut");
     v->undo();
     require(!v->dirty(),"undo badge");
+    for (auto k:{Qt::Key_B,Qt::Key_I}) {
+        QKeyEvent press(QEvent::KeyPress,k,Qt::ControlModifier);
+        QApplication::sendEvent(v,&press);
+    }
+    require(v->document().nodes[13].bold && v->document().nodes[13].italic,"font shortcuts");
+    v->undo();
+    v->undo();
+    require(!v->dirty(),"undo font");
+}
+
+void styleChecks() {
+    Document d;
+    QString error;
+    const QByteArray raw=R"(<map version="1.0.1"><node TEXT="A" BACKGROUND_COLOR="#ffffff"><font NAME="Verdana" SIZE="14" ITALIC="true"/><node TEXT="B"/><!--keep--></node></map>)";
+    require(parseMap(raw,d,error) && d.nodes[0].italic,"font parser");
+    require(parseMap(d.format({0,1},Style::Bold,"true"),d,error),"bold");
+    require(d.nodes[0].bold && d.nodes[0].italic && d.nodes[1].bold && d.nodes[1].fontSize==12,"font flags");
+    require(parseMap(d.format({1},Style::Italic,"true"),d,error) && d.nodes[1].italic,"italic");
+    require(parseMap(d.format({0,1},Style::Foreground,"#abc123"),d,error),"text colour");
+    require(parseMap(d.format({1},Style::Background,"#ffeedd"),d,error),"background");
+    require(d.nodes[0].foreground=="#abc123" && d.nodes[1].background=="#ffeedd","colours");
+    require(parseMap(d.format({0,1},Style::Reset),d,error),"reset");
+    require(d.nodes[0].fontName=="Verdana" && d.nodes[0].fontSize==14 && !d.nodes[0].italic &&
+        d.nodes[1].foreground.isEmpty() && d.nodes[1].background.isEmpty() && !d.nodes[1].bold &&
+        d.xml.contains("<!--keep-->") && !d.xml.contains("false"),"retain font and unknown content");
 }
 
 void layoutChecks(MapView* view) {
@@ -346,6 +371,7 @@ int main(int argc, char** argv) try {
     const QByteArray before = readBytes(file);
     parserChecks();
     editChecks();
+    styleChecks();
     toolChecks();
     clipboardChecks();
     Window window;

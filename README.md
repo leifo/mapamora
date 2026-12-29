@@ -2,15 +2,15 @@
 
 *For the love of ideas.*
 
-[![Build Mapamora](https://github.com/leifo/mapamora/actions/workflows/build.yml/badge.svg?branch=m0.5-icons-search)](https://github.com/leifo/mapamora/actions/workflows/build.yml?query=branch%3Am0.5-icons-search)
+[![Build Mapamora](https://github.com/leifo/mapamora/actions/workflows/build.yml/badge.svg?branch=m0.6-formatting)](https://github.com/leifo/mapamora/actions/workflows/build.yml?query=branch%3Am0.6-formatting)
 
 Mapamora is a lightweight desktop mind map application built with C++20 and Qt 6 Widgets.
 It works directly with **FreeMind 1.0.1** `.mm` files. No Java installation or file
 conversion is required. The interface is currently in German.
 
-## Symbols, links and search · 0.5.0
+## Node formatting · 0.6.0
 
-Use Alt+I followed by ! or 0–9 to mark one or several selected nodes. Search includes text and hyperlink addresses in folded branches. Revealing a match leaves the stored folding untouched. To create a jump within the map, select a source, Ctrl+click the destination and press Ctrl+Shift+K.
+Select one or more nodes and open **Aa** to change the text or background colour. Choose a swatch or a custom colour. Reset clears colours, bold and italic while preserving existing font names and sizes. Drag a branch to move it, or hold Ctrl to copy it. Use Alt+I followed by ! or 0–9 to mark nodes. Search includes folded branches and hyperlink targets.
 
 Try [samples/Ideen.mm](samples/Ideen.mm) or drag a copy of your own map onto the window.
 The map fits the window once when opened. Editing, folding and resizing keep the zoom level.
@@ -38,11 +38,13 @@ The map fits the window once when opened. Editing, folding and resizing keep the
 | Choose an icon, remove the last icon | Alt+I, Backspace |
 | Search, next match, previous match | Ctrl+F, Ctrl+G or F3, Shift+F3 |
 | Internal hyperlink to the second selected node | Ctrl+Shift+K |
+| Bold, italic | Ctrl+B, Ctrl+I |
+| Custom text colour | Alt+Shift+F |
 | Help or fullscreen | F1 or F11 |
 
 ## Portable Windows build
 
-1. Open [Actions for this branch](https://github.com/leifo/mapamora/actions/workflows/build.yml?query=branch%3Am0.5-icons-search).
+1. Open [Actions for this branch](https://github.com/leifo/mapamora/actions/workflows/build.yml?query=branch%3Am0.6-formatting).
 2. Sign in to GitHub and select a successful run. Under **Artifacts**, download
    the **Mapamora-…-Windows-x64-Portable-…** ZIP.
 3. Extract the complete folder and run **Mapamora.exe**. Leave the DLLs and
@@ -57,7 +59,7 @@ macOS (Apple Silicon) and Linux (x64) packages are enabled only on
 ## Scope
 
 Mapamora focuses on plain text, both branch directions, folding, priority icons
-and warning symbols. Rich labels are displayed as plain text. Formatting,
+and warning symbols. Rich labels are displayed as plain text. Rich formatting,
 notes, plugin data and manually positioned branches may look different or
 be hidden. The application rejects other map versions, DTDs and external
 entities. It does not execute embedded scripts.

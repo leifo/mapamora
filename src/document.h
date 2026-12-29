@@ -13,6 +13,10 @@ struct Arrow {
 
 struct Node {
     QString text, id, link;
+    QString foreground, background, fontName;
+    int fontSize=0;
+    bool bold=false,italic=false;
+    qsizetype fontStart=0,fontEnd=0;
     QStringList icons;
     std::vector<std::pair<qsizetype,qsizetype>> iconRanges;
     int parent = -1;
@@ -25,6 +29,7 @@ struct Node {
     int after = 0; // preorder index immediately following the entire subtree
 };
 
+enum class Style { Bold, Italic, Foreground, Background, Reset };
 enum class Placement { Child, After, Before };
 
 struct Document {
@@ -44,6 +49,7 @@ struct Document {
     QByteArray removeIcons(const std::vector<int>& indices,bool all) const;
     QByteArray linkTo(int source,int target) const;
     std::vector<int> matches(const QString& query) const;
+    QByteArray format(const std::vector<int>& indices,Style property,const QString& value={}) const;
     QByteArray fold(int index) const; // -1 expands the entire tree
     static QByteArray blank();
     QByteArray move(int source,int target,Placement where,bool left,int& chosen) const;

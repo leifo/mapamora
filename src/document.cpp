@@ -109,6 +109,8 @@ class Parser {
             doc.ids.insert(node.id,index);
         }
         node.link = attr.value("LINK").toString();
+        node.foreground=attr.value("COLOR").toString();
+        node.background=attr.value("BACKGROUND_COLOR").toString();
         node.folded = attr.value("FOLDED") == u"true";
         node.parent = parent;
         if (parent >= 0) {
@@ -118,7 +120,8 @@ class Parser {
         for (const auto& a : attr) {
             const auto key = a.name();
             if (key != u"TEXT" && key != u"ID" && key != u"POSITION" && key != u"FOLDED" &&
-                key != u"CREATED" && key != u"MODIFIED" && key != u"LINK")
+                key != u"CREATED" && key != u"MODIFIED" && key != u"LINK" &&
+                key != u"COLOR" && key != u"BACKGROUND_COLOR")
                 doc.simplified = true;
         }
         node.encrypted=attr.hasAttribute("ENCRYPTED_CONTENT");
@@ -149,6 +152,16 @@ class Parser {
                 if (!extra()) return false;
                 arrow.end=end;
                 doc.nodes[index].arrows.push_back(std::move(arrow));
+            } else if (xml.name() == u"font") {
+                auto& n=doc.nodes[index];
+                n.fontStart=start;
+                n.fontEnd=end;
+                const auto a=xml.attributes();
+                n.bold=a.value("BOLD")==u"true";
+                n.italic=a.value("ITALIC")==u"true";
+                n.fontName=a.value("NAME").toString();
+                n.fontSize=a.value("SIZE").toInt();
+                if (!extra()) return false;
             } else if (xml.name() == u"icon") {
                 const auto begin=start;
                 auto& icons = doc.nodes[index].icons;
@@ -680,6 +693,36 @@ std::vector<int> Document::matches(const QString& query) const {
             found.push_back(i);
     }
     return found;
+}
+
+QByteArray Document::format(const std::vector<int>& indices,Style property,const QString& value) const {
+    Changes c(*this);
+    for (int i:indices) {
+        const auto& n=nodes.at(i);
+        if (n.encrypted) continue;
+        auto tag=c.tag(n);
+        auto font=n.fontEnd?xml.mid(n.fontStart,n.fontEnd-n.fontStart):QByteArray();
+        const auto oldFont=font;
+        const bool reset=property==Style::Reset;
+        const bool enabled=value=="true";
+        if (property==Style::Foreground || reset)
+            attr(tag,"COLOR",reset || value.isEmpty()?QByteArray():escaped(value));
+        if (property==Style::Background || reset)
+            attr(tag,"BACKGROUND_COLOR",reset || value.isEmpty()?QByteArray():escaped(value));
+        if (font.isEmpty() && enabled && (property==Style::Bold || property==Style::Italic))
+            font="<font NAME=\"SansSerif\" SIZE=\"12\"/>";
+        if (!font.isEmpty()) {
+            if (property==Style::Bold || reset) attr(font,"BOLD",!reset && enabled?QByteArray("true"):QByteArray());
+            if (property==Style::Italic || reset) attr(font,"ITALIC",!reset && enabled?QByteArray("true"):QByteArray());
+        }
+        if (tag==c.tag(n) && font==oldFont) continue;
+        if (font!=oldFont && oldFont.isEmpty()) c.add(n,tag,font,true);
+        else {
+            c.change(n,tag);
+            if (font!=oldFont) c.edits.push_back({n.fontStart,n.fontEnd,font});
+        }
+    }
+    return c.finish();
 }
 
 bool writeMap(const QString& path,const QByteArray& data,const QByteArray& expected,QString& error) {
