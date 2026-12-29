@@ -19,6 +19,7 @@
 #include <QKeySequence>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QLineEdit>
 #include <QMenu>
 #include <QMessageBox>
 #include <QMimeData>
@@ -180,6 +181,34 @@ Window::Window() {
     auto* arrowAction=action("Pfeil zum zuletzt gewählten Knoten",{QKeySequence("Ctrl+L")},[this]{arrow();});
     arrowAction->setIcon(symbolIcon(Symbol::Arrow));
     row->addWidget(tool(arrowAction));
+    iconMenu=new QMenu("Symbole",this);
+    iconMenu->setObjectName("icons");
+    auto* badges=action("Symbol wählen",{QKeySequence("Alt+I")},[this]{
+        const auto point=view->mapFromScene(view->nodeBounds(view->selected()).bottomLeft());
+        iconMenu->popup(view->viewport()->mapToGlobal(point));
+    });
+    badges->setIcon(badgeIcon("messagebox_warning"));
+    row->addWidget(tool(badges));
+    for (int i=-1;i<=9;++i) {
+        const QString id=i<0?"messagebox_warning":"full-"+QString::number(i);
+        auto* pick=iconMenu->addAction(badgeIcon(id),i<0?"Wichtig\t!":QString("Priorität %1\t%1").arg(i));
+        pick->setData(id);
+        connect(pick,&QAction::triggered,this,[this,id]{
+            view->apply(view->document().addIcon(view->selection(),id),view->selected());
+        });
+    }
+    iconMenu->addSeparator();
+    iconMenu->addAction(action("Letztes Symbol entfernen",{QKeySequence("Backspace")},[this]{
+        view->apply(view->document().removeIcons(view->selection(),false),view->selected());
+    }));
+    iconMenu->addAction(action("Alle Symbole entfernen",{},[this]{
+        view->apply(view->document().removeIcons(view->selection(),true),view->selected());
+    }));
+    auto* find=action("Suchen",{QKeySequence::Find},[this]{showSearch();});
+    find->setIcon(symbolIcon(Symbol::Find));
+    row->addWidget(tool(find));
+    auto* nextHit=action("Weitersuchen",{QKeySequence("Ctrl+G"),QKeySequence("F3")},[this]{findText(1);});
+    auto* prevHit=action("Vorheriger Treffer",{QKeySequence("Ctrl+Shift+G"),QKeySequence("Shift+F3")},[this]{findText(-1);});
     filename = label({},"filename");
     filename->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
     row->addWidget(filename,1);
@@ -231,14 +260,19 @@ Window::Window() {
     editMenu->addAction(action("Nach unten verschieben",{QKeySequence("Ctrl+Down")},[this]{view->reorder(1);}));
     editMenu->addAction(action("Knotentext kopieren",{QKeySequence("Ctrl+Shift+C")},[this]{view->copyText();}));
     editMenu->addSeparator();
+    editMenu->addMenu(iconMenu);
     editMenu->addAction(linkAction);
+    editMenu->addAction(action("Interner Link zum Ziel",{QKeySequence("Ctrl+Shift+K")},[this]{internalLink();}));
     followAction=action("Hyperlink öffnen",{QKeySequence("Ctrl+Return"),QKeySequence("Ctrl+Enter")},[this]{follow();});
     editMenu->addAction(followAction);
     editMenu->addAction(arrowAction);
     auto* arrows=editMenu->addMenu("Pfeil entfernen");
     connect(arrows,&QMenu::aboutToShow,this,[this,arrows]{fillArrows(arrows);});
+    view->activateLink=[this]{follow();};
     view->typing=[this](const QString& text){edit(text);};
     view->context=[editMenu](const QPoint& point){editMenu->popup(point);};
+    menu->addSeparator();
+    menu->addActions({find,nextHit,prevHit});
     menu->addSeparator();
     auto* fold = action("Zweig umschalten",{},[this]{view->toggleSelected();});
     fold->setText("Zweig umschalten\tLeertaste");
@@ -249,7 +283,7 @@ Window::Window() {
     menu->addAction(reset);
     menu->addAction(action("Zur Wurzel",{QKeySequence("Home")},[this]{view->centerRoot();}));
     menu->addAction(action("Vollbild",{QKeySequence("F11")},[this]{toggleFullscreen();},false));
-    action("Vollbild verlassen",{QKeySequence("Esc")},[this]{view->cancelMove(); if (!view->sources().empty()) view->clearSelectionGroup(); else if (isFullScreen()) showNormal();},false);
+    action("Vollbild verlassen",{QKeySequence("Esc")},[this]{if (findBar->isVisible()) { findBar->hide(); view->setFocus(); return; } view->cancelMove(); if (!view->sources().empty()) view->clearSelectionGroup(); else if (isFullScreen()) showNormal();},false);
     menu->addSeparator();
     menu->addAction(action("Bedienung",{QKeySequence("F1")},[this] {
         QMessageBox::information(this,"Mapamora · Bedienung",
@@ -259,6 +293,8 @@ Window::Window() {
             "Entf    Löschen    ·    Strg+Z / Strg+Y    Rückgängig / Wiederholen\n"
             "Strg+X / C / V    Zweig ausschneiden, kopieren, einfügen\n"
             "Strg+↑ / ↓    Zweig verschieben    ·    Ziehen mit Strg kopiert\n"
+            "Alt+I    Symbol, dann ! oder Ziffer    ·    Rücktaste    Letztes Symbol entfernen\n"
+            "Strg+F    Suchen    ·    Strg+G oder F3    Weiter    ·    Umschalt+F3    Zurück\n"
             "Strg+K    Hyperlink ändern    ·    Strg+Enter    Link öffnen\n"
             "Strg+L    Pfeil setzen. Erst Quelle, dann Strg+Klick aufs Ziel.\n"
             "Rechtsklick    Knotenmenü mit „Pfeil entfernen“\n\n"
@@ -281,6 +317,33 @@ Window::Window() {
     row->addWidget(more);
     column->addWidget(bar);
 
+    findBar=new QFrame;
+    findBar->setObjectName("top");
+    auto* line=new QHBoxLayout(findBar);
+    line->setContentsMargins(15,5,12,5);
+    line->addWidget(label("Suchen","status"));
+    search=new QLineEdit;
+    search->setObjectName("search");
+    search->setPlaceholderText("Text oder Hyperlink");
+    search->setClearButtonEnabled(true);
+    search->setStyleSheet("QLineEdit { padding:5px; background:white; color:#1e3640; border:1px solid #9db5ba; border-radius:4px; }");
+    line->addWidget(search,1);
+    hits=label({},"status");
+    hits->setObjectName("hits");
+    line->addWidget(hits);
+    for (auto* a:{prevHit,nextHit}) {
+        auto* button=tool(a);
+        button->setToolButtonStyle(Qt::ToolButtonTextOnly);
+        line->addWidget(button);
+    }
+    auto* closeSearch=new QToolButton;
+    closeSearch->setText("×");
+    closeSearch->setAccessibleName("Suche schließen");
+    line->addWidget(closeSearch);
+    connect(closeSearch,&QToolButton::clicked,this,[this]{findBar->hide();view->setFocus();});
+    connect(search,&QLineEdit::textChanged,this,[this]{findText(0);});
+    column->addWidget(findBar);
+    findBar->hide();
     stack->addWidget(welcome(open,fresh));
     stack->addWidget(view);
     column->addWidget(stack,1);
@@ -414,6 +477,43 @@ void Window::eraseNode() {
     }
     view->apply(d.remove(index),next);
 }
+void Window::showSearch() {
+    if (!view->document().count()) return;
+    findBar->show();
+    search->setFocus();
+    search->selectAll();
+    findText(0);
+}
+void Window::findText(int direction) {
+    if (direction && search->text().isEmpty()) { showSearch(); return; }
+    const auto found=view->document().matches(search->text());
+    if (found.empty()) {
+        hits->setText(search->text().isEmpty()?QString():QStringLiteral("Keine Treffer"));
+        if (direction) findBar->show();
+        return;
+    }
+    const int selected=view->selected();
+    int next=int(std::lower_bound(found.begin(),found.end(),selected)-found.begin());
+    const int total=int(found.size());
+    if (direction<0) next=(next+total-1)%total;
+    else if (direction>0 && next<total && found[next]==selected) ++next;
+    next%=total;
+    hits->setText(QString("%1 / %2").arg(next+1).arg(total));
+    if (found[next]!=selected) view->jump(found[next]);
+}
+void Window::internalLink() {
+    if (view->sources().size()!=1) {
+        QMessageBox::information(this,"Interner Link","Quelle anklicken und das Ziel mit Strg+Klick hinzufügen.");
+        return;
+    }
+    const auto& d=view->document();
+    const int source=view->sources().front();
+    const int target=view->selected();
+    if (!d.nodes[source].link.isEmpty() && QMessageBox::question(this,"Hyperlink",
+          "Vorhandenen Link an der Quelle ersetzen?",QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes) return;
+    view->apply(d.linkTo(source,target),source);
+}
+
 void Window::link() {
     const auto& d=view->document();
     const int index=view->selected();
@@ -553,6 +653,7 @@ void Window::newMap() {
     QString error;
     if (!parseMap(Document::blank(),d,error)) return;
     currentPath.clear();
+    findBar->hide(); search->clear();
     stack->setCurrentWidget(view);
     view->showMap(std::move(d),true);
     view->setFocus();
@@ -618,6 +719,7 @@ bool Window::openFile(const QString& path, bool report) {
     }
     const QFileInfo file(path);
     currentPath = file.absoluteFilePath();
+    findBar->hide(); search->clear();
     stack->setCurrentWidget(view);
     view->showMap(std::move(doc));
     view->setFocus();
@@ -638,6 +740,26 @@ void Window::dropEvent(QDropEvent* e) {
     }
 }
 bool Window::eventFilter(QObject* object, QEvent* e) {
+    if (object==iconMenu && e->type()==QEvent::KeyPress) {
+        const auto key=static_cast<QKeyEvent*>(e)->key();
+        if (key==Qt::Key_Exclam || (key>=Qt::Key_0 && key<=Qt::Key_9)) {
+            iconMenu->hide();
+            iconMenu->actions().at(key==Qt::Key_Exclam?0:key-Qt::Key_0+1)->trigger();
+            return true;
+        }
+    }
+    if (object==search && (e->type()==QEvent::ShortcutOverride || e->type()==QEvent::KeyPress)) {
+        auto* key=static_cast<QKeyEvent*>(e);
+        const int code=key->key();
+        if (code==Qt::Key_Return || code==Qt::Key_Enter || code==Qt::Key_Escape) {
+            e->accept();
+            if (e->type()==QEvent::KeyPress) {
+                if (code==Qt::Key_Escape) { findBar->hide();view->setFocus(); }
+                else findText((key->modifiers()&Qt::ShiftModifier)?-1:1);
+            }
+            return true;
+        }
+    }
     if (object==qApp && e->type()==QEvent::FileOpen) {
         auto* file = static_cast<QFileOpenEvent*>(e);
         if (!file->file().isEmpty()) return openFile(file->file());

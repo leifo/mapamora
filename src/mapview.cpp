@@ -4,6 +4,7 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QMimeData>
+#include <QIcon>
 #include <QGraphicsItem>
 #include <QGraphicsScene>
 #include <QKeyEvent>
@@ -47,6 +48,21 @@ void drawBadge(QPainter& painter, const QString& id, const QRectF& rect) {
 }
 } // namespace
 
+QIcon badgeIcon(const QString& id) {
+    QIcon result;
+    for (int size:{18,36,54}) {
+        QPixmap pix(size,size);
+        pix.fill(Qt::transparent);
+        QPainter p(&pix);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.scale(size/18.,size/18.);
+        drawBadge(p,id,QRectF(1,1,16,16));
+        p.end();
+        result.addPixmap(pix);
+    }
+    return result;
+}
+
 // Text measurement and drawing share one layout. A wrapped node therefore
 // reserves exactly the space used by its lines at every zoom factor.
 class NodeItem final : public QGraphicsItem {
@@ -57,12 +73,12 @@ public:
     bool active = false;
     bool hover = false, secondary=false;
     QRectF body;
-    QRectF marker;
+    QRectF marker,linkRect;
     QTextLayout label;
     QPointF origin;
     int type() const override { return UserType + 1; }
 
-    NodeItem(const Node& n, int i, const QFont& base) : node(n), index(i) {
+    NodeItem(const Node& n, int i, const QFont& base,bool collapsed) : node(n), index(i) {
         const bool root = i == 0;
         auto font = base;
         font.setPixelSize(root ? 17 : 15);
@@ -96,7 +112,8 @@ public:
         const qreal height = root ? std::max(qreal(48),contentH * 1.42 + 12) : contentH + 4;
         body = QRectF(0,0,std::ceil(width),std::ceil(height));
         origin = QPointF((body.width()-contentW)/2+badges,(body.height()-h)/2-1);
-        if (n.folded && !n.children.empty())
+        if (!n.link.isEmpty()) linkRect=QRectF(origin.x()-iconSpace,body.center().y()-9,17,17);
+        if (collapsed && !n.children.empty())
             marker = QRectF(n.left ? -8 : body.width(),body.height()-4,8,8);
         if (!n.link.isEmpty()) setToolTip(n.link.toHtmlEscaped().prepend("<p>").append("</p>"));
         setAcceptHoverEvents(true);
@@ -172,6 +189,7 @@ void MapView::showMap(Document value,bool fresh) {
     canvas.clear();
     items.clear();
     doc = std::move(value);
+    temporary.assign(doc.nodes.size(),false);
     current = doc.count() ? 0 : -1;
     preferred.assign(doc.nodes.size(),-1);
     buildScene();
@@ -196,8 +214,9 @@ void MapView::restore(Document value,int next,bool reveal) {
     doc=std::move(value);
     dirtyFlag=doc.xml!=saved;
     current=next>=0 && next<doc.count()?next:0;
+    temporary.assign(doc.nodes.size(),false);
     for (int p=doc.nodes[current].parent;p>=0;p=doc.nodes[p].parent)
-        if (doc.nodes[p].folded) current=p;
+        temporary[p]=doc.nodes[p].folded;
     buildScene();
     preferred.assign(doc.nodes.size(),-1);
     for (int i=current;i>0;i=doc.nodes[i].parent) preferred[doc.nodes[i].parent]=i;
@@ -237,13 +256,10 @@ void MapView::redo() { history(future,past); }
 void MapView::jump(int index) {
     if (index<0 || index>=doc.count()) return;
     if (!items[index]) {
-        Document expanded=doc;
-        for (int p=doc.nodes[index].parent;p>=0;p=doc.nodes[p].parent) {
-            if (!expanded.nodes[p].folded) continue;
-            QString error;
-            if (!parseMap(expanded.fold(p),expanded,error)) return;
-        }
-        apply(expanded.xml,index);
+        clearSelectionGroup();
+        for (int p=doc.nodes[index].parent;p>=0;p=doc.nodes[p].parent)
+            temporary[p]=doc.nodes[p].folded;
+        buildScene();
     }
     select(index,true);
     centerOn(nodeBounds(index).center());
@@ -303,7 +319,7 @@ void MapView::drawArrows() {
 
 qreal MapView::groupHeight(int index, bool left) const {
     const auto& parent = doc.nodes[index];
-    if (parent.folded) return 0;
+    if (folded(index)) return 0;
     qreal total = 0;
     for (int c : parent.children) {
         if (doc.nodes[c].left == left) {
@@ -324,8 +340,8 @@ void MapView::buildScene() {
     // bottom-up. Left and right first-level branches use independent columns.
     for (int i=0; i<doc.count(); ++i) {
         const int parent = doc.nodes[i].parent;
-        if (parent >= 0 && (!items[parent] || doc.nodes[parent].folded)) continue;
-        auto* item = new NodeItem(doc.nodes[i],i,font());
+        if (parent >= 0 && (!items[parent] || folded(parent))) continue;
+        auto* item = new NodeItem(doc.nodes[i],i,font(),folded(i));
         canvas.addItem(item);
         item->active = i == current;
         items[i] = item;
@@ -345,7 +361,7 @@ void MapView::place(int index, qreal x, qreal centerY) {
     auto* item = items[index];
     item->setPos(x,centerY - item->body.height()/2);
     bounds = bounds.united(item->sceneBoundingRect());
-    if (doc.nodes[index].folded) return;
+    if (folded(index)) return;
     if (!index || doc.nodes[index].left) placeChildren(index,true);
     if (!index || !doc.nodes[index].left) placeChildren(index,false);
 }
@@ -492,6 +508,13 @@ void MapView::select(int index, bool reveal,bool add) {
 }
 
 void MapView::toggleSelected() {
+    if (current>=0 && temporary[current]) {
+        clearSelectionGroup();
+        temporary[current]=false;
+        buildScene();
+        notify();
+        return;
+    }
     if (current>=0) apply(doc.fold(current),current,false);
 }
 void MapView::expandAll() {
@@ -632,7 +655,7 @@ void MapView::moveHorizontal(bool left) {
         select(node.parent,true);
         return;
     }
-    if (node.folded) {
+    if (folded(current)) {
         toggleSelected();
         return;
     }
@@ -707,6 +730,12 @@ void MapView::mousePressEvent(QMouseEvent* e) {
         }
         if (ctrl) { e->accept(); return; }
         const auto* item = items[index];
+        if (!item->linkRect.isEmpty() && item->linkRect.contains(item->mapFromScene(mapToScene(pos))) && activateLink) {
+            cancelMove();
+            activateLink();
+            e->accept();
+            return;
+        }
         if (!item->marker.isEmpty() && item->marker.adjusted(-2,-2,2,2).contains(
                 item->mapFromScene(mapToScene(pos)))) toggleSelected();
         e->accept();

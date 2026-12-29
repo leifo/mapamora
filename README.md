@@ -2,15 +2,15 @@
 
 *For the love of ideas.*
 
-[![Build Mapamora](https://github.com/leifo/mapamora/actions/workflows/build.yml/badge.svg?branch=m0.4-clipboard)](https://github.com/leifo/mapamora/actions/workflows/build.yml?query=branch%3Am0.4-clipboard)
+[![Build Mapamora](https://github.com/leifo/mapamora/actions/workflows/build.yml/badge.svg?branch=m0.5-icons-search)](https://github.com/leifo/mapamora/actions/workflows/build.yml?query=branch%3Am0.5-icons-search)
 
 Mapamora is a lightweight desktop mind map application built with C++20 and Qt 6 Widgets.
 It works directly with **FreeMind 1.0.1** `.mm` files. No Java installation or file
 conversion is required. The interface is currently in German.
 
-## Branch editing · 0.4.0
+## Symbols, links and search · 0.5.0
 
-Copy a branch into another application as a tab-indented outline, or paste it into Mapamora with its structure, icons and internal links intact. Drag onto the center of another node to make it a child. Drop at the top or bottom edge to make it a sibling. Drop onto either half of the root to choose a side. Hold Ctrl when dropping to copy. Each drag is one undo step.
+Use Alt+I followed by ! or 0–9 to mark one or several selected nodes. Search includes text and hyperlink addresses in folded branches. Revealing a match leaves the stored folding untouched. To create a jump within the map, select a source, Ctrl+click the destination and press Ctrl+Shift+K.
 
 Try [samples/Ideen.mm](samples/Ideen.mm) or drag a copy of your own map onto the window.
 The map fits the window once when opened. Editing, folding and resizing keep the zoom level.
@@ -35,11 +35,14 @@ The map fits the window once when opened. Editing, folding and resizing keep the
 | Cut a branch, copy selected branches, paste | Ctrl+X, Ctrl+C, Ctrl+V |
 | Copy just the label, paste a text outline | Ctrl+Shift+C, Ctrl+Shift+V |
 | Reorder siblings on the same side | Ctrl+Up or Ctrl+Down |
+| Choose an icon, remove the last icon | Alt+I, Backspace |
+| Search, next match, previous match | Ctrl+F, Ctrl+G or F3, Shift+F3 |
+| Internal hyperlink to the second selected node | Ctrl+Shift+K |
 | Help or fullscreen | F1 or F11 |
 
 ## Portable Windows build
 
-1. Open [Actions for this branch](https://github.com/leifo/mapamora/actions/workflows/build.yml?query=branch%3Am0.4-clipboard).
+1. Open [Actions for this branch](https://github.com/leifo/mapamora/actions/workflows/build.yml?query=branch%3Am0.5-icons-search).
 2. Sign in to GitHub and select a successful run. Under **Artifacts**, download
    the **Mapamora-…-Windows-x64-Portable-…** ZIP.
 3. Extract the complete folder and run **Mapamora.exe**. Leave the DLLs and

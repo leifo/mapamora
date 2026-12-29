@@ -14,6 +14,7 @@ struct Arrow {
 struct Node {
     QString text, id, link;
     QStringList icons;
+    std::vector<std::pair<qsizetype,qsizetype>> iconRanges;
     int parent = -1;
     std::vector<int> children;
     std::vector<Arrow> arrows;
@@ -39,6 +40,10 @@ struct Document {
     QByteArray remove(int index) const;
     QByteArray connectNodes(const std::vector<int>& sources,int target) const;
     QByteArray removeArrow(int source,int number) const;
+    QByteArray addIcon(const std::vector<int>& indices,const QString& id) const;
+    QByteArray removeIcons(const std::vector<int>& indices,bool all) const;
+    QByteArray linkTo(int source,int target) const;
+    std::vector<int> matches(const QString& query) const;
     QByteArray fold(int index) const; // -1 expands the entire tree
     static QByteArray blank();
     QByteArray move(int source,int target,Placement where,bool left,int& chosen) const;

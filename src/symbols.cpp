@@ -47,6 +47,7 @@ void drawSymbol(QPainter& p, Symbol symbol, const QRectF& rect, QColor color) {
     case Symbol::Arrow:
         dot(4,17,2.4); path.moveTo(6,16); path.cubicTo(13,16,10,7,21,7); p.drawPath(path);
         line(17,3,21,7); line(17,11,21,7); break;
+    case Symbol::Find: dot(10,10,6.6); line(15,15,21,21); break;
     case Symbol::Edit:
         path.moveTo(3,21); path.lineTo(4,15); path.lineTo(16,3); path.lineTo(21,8);
         path.lineTo(9,20); path.closeSubpath(); p.drawPath(path); line(13,6,18,11); break;

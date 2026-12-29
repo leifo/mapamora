@@ -4,6 +4,7 @@
 class QLabel;
 class QStackedWidget;
 class QToolButton;
+class QLineEdit;
 
 namespace mapamora {
 class Window final : public QMainWindow {
@@ -25,6 +26,13 @@ private:
     QAction *cutAction,*undoAction,*redoAction,*eraseAction,*followAction;
     QString currentPath;
 
+    QMenu* iconMenu;
+    QWidget* findBar;
+    QLineEdit* search;
+    QLabel* hits;
+    void showSearch();
+    void findText(int direction);
+    void internalLink();
     void chooseFile();
     void newMap();
     bool save(bool as=false);

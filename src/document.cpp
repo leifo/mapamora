@@ -150,10 +150,12 @@ class Parser {
                 arrow.end=end;
                 doc.nodes[index].arrows.push_back(std::move(arrow));
             } else if (xml.name() == u"icon") {
+                const auto begin=start;
                 auto& icons = doc.nodes[index].icons;
                 if (icons.size() < 64) icons << xml.attributes().value("BUILTIN").toString();
                 else doc.simplified = true;
                 if (!extra()) return false;
+                doc.nodes[index].iconRanges.emplace_back(begin,end);
             } else {
                 doc.simplified = true;
                 const bool label = xml.name() == u"richcontent" &&
@@ -625,6 +627,59 @@ QByteArray Document::paste(const Document& clip,int target,Placement where,bool 
         elements+=clean.xml.mid(n.start,n.end-n.start);
     }
     return inject(c,target,where,elements,chosen);
+}
+
+QByteArray Document::addIcon(const std::vector<int>& indices,const QString& id) const {
+    Changes c(*this);
+    for (int i:indices) {
+        const auto& n=nodes.at(i);
+        if (n.encrypted || n.icons.size()>=64) continue;
+        const auto icon="<icon BUILTIN=\""+escaped(id)+"\"/>";
+        if (n.iconRanges.empty()) c.add(n,c.tag(n),icon,true);
+        else {
+            const auto offset=n.iconRanges.back().second;
+            c.change(n,c.tag(n));
+            c.edits.push_back({offset,offset,c.lf+icon});
+        }
+    }
+    return c.finish();
+}
+QByteArray Document::removeIcons(const std::vector<int>& indices,bool all) const {
+    Changes c(*this);
+    for (int i:indices) {
+        const auto& n=nodes.at(i);
+        if (n.encrypted || n.iconRanges.empty()) continue;
+        c.change(n,c.tag(n));
+        for (auto it=n.iconRanges.rbegin();it!=n.iconRanges.rend();++it) {
+            c.erase(it->first,it->second);
+            if (!all) break;
+        }
+    }
+    return c.finish();
+}
+QByteArray Document::linkTo(int source,int target) const {
+    if (source==target || nodes.at(source).encrypted) return xml;
+    const auto& to=nodes.at(target);
+    if (!to.id.isEmpty()) return setLink(source,"#"+to.id);
+    const auto id=newId("ID_",xml);
+    const auto& from=nodes.at(source);
+    Changes c(*this);
+    auto dest=c.tag(to),src=c.tag(from);
+    attr(dest,"ID",id);
+    attr(src,"LINK","#"+id);
+    c.change(to,dest);
+    c.change(from,src);
+    return c.finish();
+}
+std::vector<int> Document::matches(const QString& query) const {
+    std::vector<int> found;
+    if (query.isEmpty()) return found;
+    for (int i=0;i<count();++i) {
+        const auto& n=nodes[i];
+        if (n.text.contains(query,Qt::CaseInsensitive) || n.link.contains(query,Qt::CaseInsensitive))
+            found.push_back(i);
+    }
+    return found;
 }
 
 bool writeMap(const QString& path,const QByteArray& data,const QByteArray& expected,QString& error) {

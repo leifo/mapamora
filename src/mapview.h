@@ -7,6 +7,7 @@
 
 namespace mapamora {
 class NodeItem;
+QIcon badgeIcon(const QString& id);
 
 class MapView final : public QGraphicsView {
 public:
@@ -42,6 +43,7 @@ public:
     const QByteArray& savedBytes() const { return saved; }
     void jump(int index);
     std::function<void()> changed;
+    std::function<void()> activateLink;
     std::function<void(const QString&)> typing;
     std::function<void(const QPoint&)> context;
 
@@ -80,6 +82,8 @@ private:
 
     void restore(Document value,int next,bool reveal);
     void history(std::deque<State>& from,std::deque<State>& to);
+    std::vector<bool> temporary;
+    bool folded(int i) const { return doc.nodes[i].folded && !temporary[i]; }
     void notify();
     void buildScene();
     void drawArrows();

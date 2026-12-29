@@ -1,3 +1,5 @@
+#include <QLineEdit>
+#include <QMenu>
 #include "window.h"
 
 #include <QApplication>
@@ -273,6 +275,50 @@ void clipboardChecks() {
     v.hide();
 }
 
+void toolChecks() {
+    Document d;
+    QString error;
+    const QByteArray raw=R"(<map version="1.0.1"><node TEXT="Start"><node TEXT="Zweig" FOLDED="true">
+<node TEXT="Überblick"><icon BUILTIN="idea"/></node></node><node TEXT="Web" LINK="https://example.org/überblick"/></node></map>)";
+    require(parseMap(raw,d,error),"search fixture");
+    require(d.matches("ÜBERBLICK")==std::vector<int>({2,3}),"unicode link search");
+    MapView v;
+    v.showMap(d);
+    v.jump(2);
+    require(!v.dirty() && v.document().xml==raw && v.selected()==2 && v.visibleCount()==4,"search reveal");
+    require(parseMap(d.addIcon({2,3},"full-2"),d,error),"add priority");
+    require(parseMap(d.addIcon({2},"messagebox_warning"),d,error),"add warning");
+    require(d.nodes[2].icons==QStringList({"idea","full-2","messagebox_warning"}),"icon order");
+    require(parseMap(d.removeIcons({2},false),d,error) && d.nodes[2].icons.size()==2,"remove last");
+    require(parseMap(d.removeIcons({2},true),d,error) && d.nodes[2].icons.isEmpty(),"remove all");
+    require(parseMap(d.linkTo(1,2),d,error) && !d.nodes[2].id.isEmpty() &&
+        d.nodes[1].link=="#"+d.nodes[2].id,"link to anonymous node");
+}
+
+void guiSearch(Window& window) {
+    auto* v=window.mapView();
+    window.activateWindow();
+    v->setFocus();
+    QApplication::processEvents();
+    QKeyEvent f(QEvent::KeyPress,Qt::Key_F,Qt::ControlModifier);
+    QApplication::sendEvent(v,&f);
+    auto* line=window.findChild<QLineEdit*>("search");
+    require(line && line->isVisible(),"Ctrl+F");
+    line->setText("Maustaste");
+    line->setText("Zweige auf-");
+    require(v->selected()==13 && !v->dirty(),"live matching in folded branch");
+    key(line,Qt::Key_Return);
+    require(v->document().count()==15,"search shortcut collision");
+    key(line,Qt::Key_Escape);
+    require(!line->isVisible(),"close search");
+    auto* icons=window.findChild<QMenu*>("icons");
+    require(icons!=nullptr,"badge popup");
+    key(icons,Qt::Key_3);
+    require(v->document().nodes[13].icons.contains("full-3"),"icon shortcut");
+    v->undo();
+    require(!v->dirty(),"undo badge");
+}
+
 void layoutChecks(MapView* view) {
     require(view->mapToScene(view->viewport()->rect()).boundingRect().contains(view->mapBounds()),"fit clipped content");
     int n = 0;
@@ -300,6 +346,7 @@ int main(int argc, char** argv) try {
     const QByteArray before = readBytes(file);
     parserChecks();
     editChecks();
+    toolChecks();
     clipboardChecks();
     Window window;
     window.resize(1440,940);
@@ -389,6 +436,8 @@ int main(int argc, char** argv) try {
     QApplication::sendEvent(&window,&drop);
     require(drop.isAccepted() && window.windowTitle().contains("Äste mit Leerzeichen"),"drop");
     require(readBytes(file)==before && readBytes(copy)==before,"file changed");
+    guiSearch(window);
+    require(window.openFile(copy,false),"reset test fixture");
     guiEdits(window,copy,shot>0 && shot+1<args.size()?args[shot+1]:QString());
     require(readBytes(file)==before,"original changed");
     std::cout << "OK: " << count << " nodes, Qt " << qVersion() << ", " << before.size() << " bytes unchanged\n";
