@@ -2,14 +2,16 @@
 <node ID="ID_1" TEXT="Mapamora">
 <node POSITION="right" TEXT="Ideen">
 <icon BUILTIN="messagebox_warning"/>
-<node TEXT="Gedanken sammeln"/>
-<node TEXT="Neues entdecken"/>
+<node TEXT="Gedanken sammeln">
+<arrowlink COLOR="#08796f" DESTINATION="ID_2" ENDARROW="Default" ENDINCLINATION="75;0;" ID="Arrow_ID_100" STARTARROW="None" STARTINCLINATION="75;0;"/>
+</node>
+<node ID="ID_2" TEXT="Neues entdecken" LINK="https://freemind.sourceforge.io/"/>
 <node TEXT="Eine längere Idee braucht manchmal mehr als eine Zeile. Der automatische Umbruch lässt dafür Platz."/>
 </node>
 <node POSITION="right" TEXT="Reihenfolge">
 <node TEXT="Öffnen"><icon BUILTIN="full-1"/></node>
-<node TEXT="Lesen"><icon BUILTIN="full-2"/></node>
-<node TEXT="Weiterdenken"><icon BUILTIN="full-3"/></node>
+<node TEXT="Bearbeiten"><icon BUILTIN="full-2"/></node>
+<node TEXT="Speichern"><icon BUILTIN="full-3"/></node>
 </node>
 <node POSITION="left" TEXT="Ansicht">
 <node TEXT="Am Mauszeiger zoomen"/>
