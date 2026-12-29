@@ -2,7 +2,7 @@
   "version": "0.2.0",
   "configurations": [
     {
-      "name": "Windows: Viewer",
+      "name": "Windows: Editor",
       "type": "cppvsdbg",
       "console": "integratedTerminal",
       "request": "launch",
@@ -24,7 +24,7 @@
       "preLaunchTask": "Mapamora: Build all"
     },
     {
-      "name": "Linux: Viewer",
+      "name": "Linux: Editor",
       "type": "cppdbg",
       "MIMode": "gdb",
       "externalConsole": false,
@@ -48,7 +48,7 @@
       "preLaunchTask": "Mapamora: Build all"
     },
     {
-      "name": "macOS: Viewer",
+      "name": "macOS: Editor",
       "type": "cppdbg",
       "MIMode": "lldb",
       "externalConsole": false,
