@@ -1,4 +1,6 @@
 #include <QLineEdit>
+#include <QAbstractButton>
+#include <QFileInfo>
 #include <QCheckBox>
 #include <QTabBar>
 #include <QSettings>
@@ -190,6 +192,12 @@ void guiEdits(Window& w,const QString& path,const QString& snapshot) {
             QApplication::sendEvent(area,&event);
         }
     };
+    select(dest,Qt::NoModifier);
+    select(src,Qt::ControlModifier);
+    stroke(Qt::Key_L,Qt::AltModifier);
+    require(!d.nodes[src].id.isEmpty() && d.nodes[dest].link=="#"+d.nodes[src].id,"Alt+L direction");
+    stroke(Qt::Key_Z,Qt::ControlModifier);
+    require(d.nodes[dest].link.isEmpty(),"undo internal link");
     select(src,Qt::NoModifier);
     select(dest,Qt::ControlModifier);
     require(v->sources().size()==1 && v->sources().front()==src && v->selected()==dest,"Ctrl+click");
@@ -319,6 +327,9 @@ void guiSearch(Window& window) {
     require(icons!=nullptr,"badge popup");
     key(icons,Qt::Key_3);
     require(v->document().nodes[13].icons.contains("full-3"),"icon shortcut");
+    key(icons,Qt::Key_Delete);
+    require(v->document().nodes[13].icons.isEmpty() && v->document().count()==15,"remove icons only");
+    v->undo();
     v->undo();
     require(!v->dirty(),"undo badge");
     for (auto k:{Qt::Key_B,Qt::Key_I}) {
@@ -513,6 +524,22 @@ int main(int argc, char** argv) try {
     require(accepted && window.mapView()->wheelScroll,"settings shortcut");
     require(window.openFile(copy,false),"reset test fixture");
     require(window.mapView()->zoom()==1 && window.mapView()->wheelScroll,"settings on new tab");
+    auto* source=window.mapView();
+    const auto url=QUrl::fromLocalFile(QFileInfo(file).absoluteFilePath()).toString(QUrl::FullyEncoded);
+    source->apply(source->document().setLink(0,url+"#ID_2"),0);
+    QTimer::singleShot(20,[]{
+        if (auto* box=qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) {
+            for (auto* button:box->buttons()) {
+                if (box->buttonRole(button)==QMessageBox::AcceptRole) { button->click(); return; }
+            }
+            box->reject();
+        }
+    });
+    control(Qt::Key_Return);
+    require(window.mapView()!=source && window.mapView()->document().nodes[window.mapView()->selected()].id=="ID_2",
+            "local file link with anchor");
+    require(window.openFile(copy,false) && window.mapView()==source && source->dirty(),"back to link source");
+    source->undo();
     {
         Window restarted;
         require(restarted.mapView()->wheelScroll,"settings persisted");

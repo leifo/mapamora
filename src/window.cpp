@@ -375,7 +375,17 @@ Window::Window() {
     editMenu->addMenu(formatMenu);
     editMenu->addMenu(iconMenu);
     editMenu->addAction(linkAction);
-    editMenu->addAction(action("Interner Link zum Ziel",{QKeySequence("Ctrl+Shift+K")},[this]{internalLink();}));
+    editMenu->addAction(action("Datei verlinken …",{QKeySequence("Ctrl+Shift+K")},[this] {
+        const int index=view->selected();
+        if (index<0 || view->document().nodes[index].encrypted) return;
+        const auto file=QFileDialog::getOpenFileName(this,"Datei verlinken",
+            currentPath.isEmpty()?QString():QFileInfo(currentPath).absolutePath(),
+            "FreeMind (*.mm *.MM);;Alle Dateien (*)");
+        if (file.isEmpty()) return;
+        const auto url=QUrl::fromLocalFile(file).toString(QUrl::FullyEncoded);
+        view->apply(view->document().setLink(index,url),index);
+    }));
+    editMenu->addAction(action("Interner Link zum Ziel",{QKeySequence("Alt+L")},[this]{internalLink();}));
     followAction=action("Hyperlink öffnen",{QKeySequence("Ctrl+Return"),QKeySequence("Ctrl+Enter")},[this]{follow();});
     editMenu->addAction(followAction);
     editMenu->addAction(arrowAction);
@@ -408,6 +418,7 @@ Window::Window() {
             "Strg+B / I    Fett / kursiv    ·    Alt+Umschalt+F    Textfarbe\n"
             "Strg+F    Suchen    ·    Strg+G oder F3    Weiter    ·    Umschalt+F3    Zurück\n"
             "Strg+K    Hyperlink ändern    ·    Strg+Enter    Link öffnen\n"
+            "Alt+L    Interner Link    ·    Strg+Umschalt+K    Datei verlinken\n"
             "Strg+L    Pfeil setzen. Erst Quelle, dann Strg+Klick aufs Ziel.\n"
             "Rechtsklick    Knotenmenü mit „Pfeil entfernen“\n\n"
             "Pfeiltasten    Navigieren    ·    Pos1    Zur Wurzel\n"
@@ -662,10 +673,30 @@ void Window::follow() {
         else QMessageBox::information(this,"Hyperlink","Zielknoten nicht gefunden.");
         return;
     }
-    const QUrl url(link);
+    QUrl url(link);
+    if (url.isRelative() && !currentPath.isEmpty())
+        url=QUrl::fromLocalFile(currentPath).resolved(url);
+    if (url.isValid() && url.isLocalFile() && url.host().isEmpty() && !url.hasQuery()) {
+        const QString path=QDir::fromNativeSeparators(url.toLocalFile());
+        if (!path.startsWith("//") && QDir::isAbsolutePath(path) &&
+            path.endsWith(".mm",Qt::CaseInsensitive)) {
+            QMessageBox box(QMessageBox::Question,"Verknüpfte Map",{},QMessageBox::NoButton,this);
+            box.setTextFormat(Qt::PlainText);
+            box.setText("Diese Map in Mapamora öffnen?\n\n"+QDir::toNativeSeparators(path));
+            auto* open=box.addButton("Öffnen",QMessageBox::AcceptRole);
+            box.setDefaultButton(box.addButton("Abbrechen",QMessageBox::RejectRole));
+            box.exec();
+            if (box.clickedButton()==open && openFile(path) && url.hasFragment()) {
+                const int target=view->document().ids.value(url.fragment(QUrl::FullyDecoded),-1);
+                if (target>=0) view->jump(target);
+                else QMessageBox::information(this,"Hyperlink","Zielknoten nicht gefunden.");
+            }
+            return;
+        }
+    }
     if (!url.isValid() || !QStringList{"https","http","mailto"}.contains(url.scheme())) {
         QMessageBox::information(this,"Hyperlink","Diese Adresse bleibt gespeichert. "
-           "Mapamora öffnet nur Webadressen, E-Mail-Adressen und interne Verweise auf Knoten.");
+           "Mapamora öffnet lokale .mm-Dateien, Webadressen, E-Mail-Adressen und interne Knotenverweise.");
         return;
     }
     QMessageBox box(QMessageBox::Question,"Hyperlink öffnen",{},QMessageBox::NoButton,this);
@@ -983,6 +1014,17 @@ void Window::dropEvent(QDropEvent* e) {
     }
 }
 bool Window::eventFilter(QObject* object, QEvent* e) {
+    if (object==iconMenu && (e->type()==QEvent::ShortcutOverride || e->type()==QEvent::KeyPress)) {
+        const auto key=static_cast<QKeyEvent*>(e)->key();
+        if (key==Qt::Key_Delete || key==Qt::Key_Backspace) {
+            e->accept();
+            if (e->type()==QEvent::KeyPress) {
+                iconMenu->hide();
+                view->apply(view->document().removeIcons(view->selection(),key==Qt::Key_Delete),view->selected());
+            }
+            return true;
+        }
+    }
     if (object==iconMenu && e->type()==QEvent::KeyPress) {
         const auto key=static_cast<QKeyEvent*>(e)->key();
         if (key==Qt::Key_Exclam || (key>=Qt::Key_0 && key<=Qt::Key_9)) {

@@ -41,7 +41,9 @@ By default each map fits the window once when opened. Editing, folding and resiz
 | Reorder siblings on the same side | Ctrl+Up or Ctrl+Down |
 | Choose an icon, remove the last icon | Alt+I, Backspace |
 | Search, next match, previous match | Ctrl+F, Ctrl+G or F3, Shift+F3 |
-| Internal hyperlink to the second selected node | Ctrl+Shift+K |
+| Internal hyperlink to the second selected node | Alt+L |
+| Set a file link using the file picker | Ctrl+Shift+K |
+| Remove all icons while the icon menu is open | Delete |
 | Bold, italic | Ctrl+B, Ctrl+I |
 | Custom text colour | Alt+Shift+F |
 | Switch tabs | Ctrl+Page Up / Page Down or Ctrl+Shift+Tab / Ctrl+Tab |
@@ -85,7 +87,9 @@ entities. It does not execute embedded scripts.
 The editor changes selected XML ranges and preserves untouched elements.
 Only plain labels can be edited. Arrow geometry is computed for display.
 Internal `#ID` links navigate within the map. Web and email addresses
-open externally only after confirmation.
+open externally only after confirmation. A link to another local .mm file
+opens in Mapamora after confirmation. Other file links remain stored without
+launching an external application.
 
 Folding is saved with the map. Saving over an existing file creates a
 `.mm.bak` copy of the previous contents. Each changed save replaces that
