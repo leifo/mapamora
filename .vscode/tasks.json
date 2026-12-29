@@ -1,0 +1,37 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Mapamora: Configure",
+      "type": "cmake",
+      "command": "configure",
+      "preset": "${command:cmake.activeConfigurePresetName}",
+      "problemMatcher": []
+    },
+    {
+      "label": "Mapamora: Build all",
+      "type": "cmake",
+      "command": "build",
+      "preset": "${command:cmake.activeBuildPresetName}",
+      "targets": [
+        "all"
+      ],
+      "group": {
+        "kind": "build",
+        "isDefault": true
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Mapamora: Test",
+      "type": "cmake",
+      "command": "test",
+      "preset": "${command:cmake.activeTestPresetName}",
+      "dependsOn": [
+        "Mapamora: Build all"
+      ],
+      "group": "test",
+      "problemMatcher": []
+    }
+  ]
+}

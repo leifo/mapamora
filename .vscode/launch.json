@@ -1,0 +1,75 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Windows: Viewer",
+      "type": "cppvsdbg",
+      "console": "integratedTerminal",
+      "request": "launch",
+      "program": "${command:cmake.buildDirectory}/mapamora.exe",
+      "args": [],
+      "cwd": "${workspaceFolder}",
+      "preLaunchTask": "Mapamora: Build all"
+    },
+    {
+      "name": "Windows: Beispiel",
+      "type": "cppvsdbg",
+      "console": "integratedTerminal",
+      "request": "launch",
+      "program": "${command:cmake.buildDirectory}/mapamora.exe",
+      "args": [
+        "${workspaceFolder}/samples/Ideen.mm"
+      ],
+      "cwd": "${workspaceFolder}",
+      "preLaunchTask": "Mapamora: Build all"
+    },
+    {
+      "name": "Linux: Viewer",
+      "type": "cppdbg",
+      "MIMode": "gdb",
+      "externalConsole": false,
+      "request": "launch",
+      "program": "${command:cmake.buildDirectory}/mapamora",
+      "args": [],
+      "cwd": "${workspaceFolder}",
+      "preLaunchTask": "Mapamora: Build all"
+    },
+    {
+      "name": "Linux: Beispiel",
+      "type": "cppdbg",
+      "MIMode": "gdb",
+      "externalConsole": false,
+      "request": "launch",
+      "program": "${command:cmake.buildDirectory}/mapamora",
+      "args": [
+        "${workspaceFolder}/samples/Ideen.mm"
+      ],
+      "cwd": "${workspaceFolder}",
+      "preLaunchTask": "Mapamora: Build all"
+    },
+    {
+      "name": "macOS: Viewer",
+      "type": "cppdbg",
+      "MIMode": "lldb",
+      "externalConsole": false,
+      "request": "launch",
+      "program": "${command:cmake.buildDirectory}/mapamora.app/Contents/MacOS/mapamora",
+      "args": [],
+      "cwd": "${workspaceFolder}",
+      "preLaunchTask": "Mapamora: Build all"
+    },
+    {
+      "name": "macOS: Beispiel",
+      "type": "cppdbg",
+      "MIMode": "lldb",
+      "externalConsole": false,
+      "request": "launch",
+      "program": "${command:cmake.buildDirectory}/mapamora.app/Contents/MacOS/mapamora",
+      "args": [
+        "${workspaceFolder}/samples/Ideen.mm"
+      ],
+      "cwd": "${workspaceFolder}",
+      "preLaunchTask": "Mapamora: Build all"
+    }
+  ]
+}

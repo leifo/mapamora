@@ -1,0 +1,15 @@
+{
+  "cmake.useCMakePresets": "always",
+  "cmake.configureOnOpen": false,
+  "C_Cpp.default.configurationProvider": "ms-vscode.cmake-tools",
+  "files.exclude": {
+    "**/.svn": true,
+    "**/build": true
+  },
+  "files.associations": {
+    "*.mm": "xml"
+  },
+  "cmake.useVsDeveloperEnvironment": "auto",
+  "cmake.buildBeforeRun": false,
+  "editor.formatOnSave": false
+}
