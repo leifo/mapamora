@@ -12,12 +12,14 @@ int main(int argc, char** argv) {
     args.setApplicationDescription("Editor für FreeMind-1.0.1-Maps");
     args.addHelpOption();
     args.addVersionOption();
-    args.addPositionalArgument("map", "Eine lokale .mm-Datei", "[map.mm]");
+    args.addPositionalArgument("map", "Lokale .mm-Dateien", "[map.mm ...]");
     args.process(app);
     mapamora::Window window;
     window.show();
     const auto files = args.positionalArguments();
     if (!files.isEmpty())
-        QTimer::singleShot(0,&window,[&window,path=files.first()] { window.openFile(path); });
+        QTimer::singleShot(0,&window,[&window,files] {
+            for (const auto& path:files) window.openFile(path);
+        });
     return app.exec();
 }

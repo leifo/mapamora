@@ -1,4 +1,7 @@
 #include <QLineEdit>
+#include <QCheckBox>
+#include <QTabBar>
+#include <QSettings>
 #include <QMenu>
 #include "window.h"
 
@@ -214,11 +217,12 @@ void guiEdits(Window& w,const QString& path,const QString& snapshot) {
     stroke(Qt::Key_Z,Qt::ControlModifier);
     require(!v->dirty() && d.xml==after,"undo to saved");
     stroke(Qt::Key_N,Qt::ControlModifier);
-    require(v->dirty() && d.count()==1,"new document");
+    auto* untitled=w.mapView();
+    require(untitled!=v && untitled->dirty() && untitled->document().count()==1 && !v->dirty(),"new document");
     QTimer::singleShot(10,[] {
         if(auto* box=qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) box->reject();
     });
-    require(!w.close() && v->dirty(),"unsaved close guard");
+    require(!w.close() && untitled->dirty() && w.mapView()==untitled,"unsaved close guard");
 }
 
 void clipboardChecks() {
@@ -374,6 +378,9 @@ int main(int argc, char** argv) try {
     styleChecks();
     toolChecks();
     clipboardChecks();
+    QTemporaryDir preferences;
+    require(preferences.isValid(),"preferences path");
+    qputenv("MAPAMORA_SETTINGS_DIR",preferences.path().toUtf8());
     Window window;
     window.resize(1440,940);
     window.show();
@@ -463,7 +470,53 @@ int main(int argc, char** argv) try {
     require(drop.isAccepted() && window.windowTitle().contains("Äste mit Leerzeichen"),"drop");
     require(readBytes(file)==before && readBytes(copy)==before,"file changed");
     guiSearch(window);
+    auto* tabs=window.findChild<QTabBar*>("documents");
+    auto* second=window.mapView();
+    require(tabs && tabs->count()==2 && view!=second,"separate tabs");
+    auto control=[&](int code) {
+        window.activateWindow();
+        window.mapView()->setFocus();
+        QApplication::processEvents();
+        QKeyEvent press(QEvent::KeyPress,code,Qt::ControlModifier);
+        QApplication::sendEvent(window.mapView(),&press);
+        QApplication::processEvents();
+    };
+    second->zoomBy(1.25);
+    const auto mag=second->zoom();
+    second->apply(second->document().rename(0,"Second"),0);
+    control(Qt::Key_PageUp);
+    require(window.mapView()==view && !view->dirty() && view->document().xml==before,"previous tab");
+    control(Qt::Key_PageDown);
+    require(window.mapView()==second && second->dirty() && second->zoom()==mag,"next tab preserves zoom");
+    require(window.openFile(copy,false) && tabs->count()==2 && second->dirty(),"reopen preserves edits");
+    control(Qt::Key_Z);
+    require(!second->dirty() && second->document().xml==before,"per-tab undo");
+    control(Qt::Key_W);
+    require(window.mapView()==view && tabs->count()==1,"close tab");
+    control(Qt::Key_W);
+    require(!tabs->isVisible() && !window.mapView()->document().count(),"welcome after closing last tab");
+    require(window.openFile(file,false),"restore demo");
+    bool accepted=false;
+    QTimer::singleShot(20,[&]{
+        if (auto* panel=qobject_cast<QDialog*>(QApplication::activeModalWidget())) {
+            auto* fit=panel->findChild<QCheckBox*>("fit");
+            auto* scroll=panel->findChild<QCheckBox*>("scroll");
+            if (fit && scroll) {
+                fit->setChecked(false);
+                scroll->setChecked(true);
+                accepted=true;
+            }
+            panel->accept();
+        }
+    });
+    control(Qt::Key_Comma);
+    require(accepted && window.mapView()->wheelScroll,"settings shortcut");
     require(window.openFile(copy,false),"reset test fixture");
+    require(window.mapView()->zoom()==1 && window.mapView()->wheelScroll,"settings on new tab");
+    {
+        Window restarted;
+        require(restarted.mapView()->wheelScroll,"settings persisted");
+    }
     guiEdits(window,copy,shot>0 && shot+1<args.size()?args[shot+1]:QString());
     require(readBytes(file)==before,"original changed");
     std::cout << "OK: " << count << " nodes, Qt " << qVersion() << ", " << before.size() << " bytes unchanged\n";

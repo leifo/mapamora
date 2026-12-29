@@ -1,4 +1,11 @@
 #include "window.h"
+#include <QCheckBox>
+#include <QDialogButtonBox>
+#include <QDir>
+#include <QSettings>
+#include <QSignalBlocker>
+#include <QStandardPaths>
+#include <QTabBar>
 #include <QColorDialog>
 #include <QPainter>
 #include <QPixmap>
@@ -34,13 +41,14 @@
 
 namespace mapamora {
 namespace {
-QString droppedFile(const QMimeData* data) {
-    if (!data->hasUrls()) return {};
-    const auto files = data->urls();
-    if (files.size()!=1 || !files.front().isLocalFile()) return {};
-    const auto path = files.front().toLocalFile();
-    if (QFileInfo(path).suffix().compare("mm",Qt::CaseInsensitive)!=0) return {};
-    return path;
+QStringList droppedFiles(const QMimeData* data) {
+    QStringList paths;
+    for (const auto& url:data->urls()) {
+        const auto path=url.toLocalFile();
+        if (url.isLocalFile() && QFileInfo(path).suffix().compare("mm",Qt::CaseInsensitive)==0)
+            paths << path;
+    }
+    return paths;
 }
 
 QLabel* label(const QString& text, const char* name) {
@@ -134,6 +142,15 @@ Window::Window() {
     const auto room = screen()->availableGeometry().size();
     resize(std::min(1360,int(room.width()*.91)),std::min(920,int(room.height()*.91)));
 
+    QString dir=qEnvironmentVariable("MAPAMORA_SETTINGS_DIR");
+    if (dir.isEmpty()) dir=QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation);
+    settings=new QSettings(QDir(dir).filePath("Mapamora.ini"),QSettings::IniFormat,this);
+    fitOnOpen=settings->value("fitOnOpen",true).toBool();
+    wheelScroll=settings->value("wheelScroll",false).toBool();
+    confirmLeaf=settings->value("confirmLeaf",false).toBool();
+    rememberWindow=settings->value("rememberWindow",false).toBool();
+    if (rememberWindow) restoreGeometry(settings->value("geometry").toByteArray());
+
     auto* main = new QWidget;
     main->setObjectName("main");
     main->setStyleSheet(QString::fromLatin1(windowCss));
@@ -156,7 +173,21 @@ Window::Window() {
     row->addSpacing(4);
 
     stack = new QStackedWidget;
-    view = new MapView;
+    tabs=new QTabBar;
+    tabs->setObjectName("documents");
+    tabs->setExpanding(false);
+    tabs->setElideMode(Qt::ElideMiddle);
+    tabs->setTabsClosable(true);
+    tabs->setFocusPolicy(Qt::NoFocus);
+    tabs->setSelectionBehaviorOnRemove(QTabBar::SelectPreviousTab);
+    tabs->setStyleSheet(
+        "QTabBar { background:#edf2f4; }"
+        "QTabBar::tab { background:#edf2f4; color:#48606c; padding:6px 12px; border-bottom:2px solid #dfe7ea; }"
+        "QTabBar::tab:hover { background:#e2edee; }"
+        "QTabBar::tab:selected { background:white; color:#075d56; border-bottom:2px solid #07786e; }");
+    tabs->hide();
+    connect(tabs,&QTabBar::currentChanged,this,&Window::selectTab);
+    connect(tabs,&QTabBar::tabCloseRequested,this,&Window::closeTab);
     auto action = [this](const QString& name, const QList<QKeySequence>& keys, auto handler, bool forMap=true) {
         auto* a = new QAction(name,this);
         a->setShortcuts(keys);
@@ -309,11 +340,17 @@ Window::Window() {
     more->setPopupMode(QToolButton::InstantPopup);
     auto* menu = new QMenu(this);
     menu->addActions({fresh,open,store,saveAs});
+    menu->addAction(action("Tab schließen",{QKeySequence("Ctrl+W")},[this]{closeTab(tabs->currentIndex());}));
+    auto cycle=[this](int step){
+        if (tabs->count()>1) tabs->setCurrentIndex((tabs->currentIndex()+step+tabs->count())%tabs->count());
+    };
+    menu->addAction(action("Vorherige Map",{QKeySequence("Ctrl+PgUp"),QKeySequence("Ctrl+Shift+Tab")},[cycle]{cycle(-1);}));
+    menu->addAction(action("Nächste Map",{QKeySequence("Ctrl+PgDown"),QKeySequence("Ctrl+Tab")},[cycle]{cycle(1);}));
     menu->addSeparator();
     undoAction=action("Rückgängig",{QKeySequence::Undo},[this]{view->undo();});
     redoAction=action("Wiederholen",{QKeySequence("Ctrl+Y"),QKeySequence("Ctrl+Shift+Z")},[this]{view->redo();});
     menu->addActions({undoAction,redoAction});
-    auto* editMenu=menu->addMenu("Knoten");
+    editMenu=menu->addMenu("Knoten");
     editMenu->addAction(change);
     editMenu->addAction(action("Unterknoten einfügen",{QKeySequence("Ins")},[this]{edit({},true);}));
     editMenu->addAction(action("Knoten danach",{QKeySequence("Return"),QKeySequence("Enter")},
@@ -341,9 +378,6 @@ Window::Window() {
     editMenu->addAction(arrowAction);
     auto* arrows=editMenu->addMenu("Pfeil entfernen");
     connect(arrows,&QMenu::aboutToShow,this,[this,arrows]{fillArrows(arrows);});
-    view->activateLink=[this]{follow();};
-    view->typing=[this](const QString& text){edit(text);};
-    view->context=[editMenu](const QPoint& point){editMenu->popup(point);};
     menu->addSeparator();
     menu->addActions({find,nextHit,prevHit});
     menu->addSeparator();
@@ -358,6 +392,7 @@ Window::Window() {
     menu->addAction(action("Vollbild",{QKeySequence("F11")},[this]{toggleFullscreen();},false));
     action("Vollbild verlassen",{QKeySequence("Esc")},[this]{if (findBar->isVisible()) { findBar->hide(); view->setFocus(); return; } view->cancelMove(); if (!view->sources().empty()) view->clearSelectionGroup(); else if (isFullScreen()) showNormal();},false);
     menu->addSeparator();
+    menu->addAction(action("Einstellungen …",{QKeySequence("Ctrl+,")},[this]{preferences();},false));
     menu->addAction(action("Bedienung",{QKeySequence("F1")},[this] {
         QMessageBox::information(this,"Mapamora · Bedienung",
             "F2    Knoten bearbeiten    ·    Tippen ersetzt den Text\n"
@@ -377,7 +412,8 @@ Window::Window() {
             "Mausrad    Zoomen    ·    Hintergrund ziehen    Verschieben\n"
             "Strg+0    Einmal einpassen    ·    Strg+1    100 %    ·    F11    Vollbild\n\n"
             "Strg+N    Neu    ·    Strg+O    Öffnen    ·    Strg+S    Speichern\n"
-            "Strg+Umschalt+S    Speichern unter …\n"
+            "Strg+Bild auf / ab    Tab wechseln    ·    Strg+W    Tab schließen\n"
+            "Strg+,    Einstellungen    ·    Strg+Umschalt+S    Speichern unter …\n"
             "Beim Überschreiben bleibt der letzte Stand als .mm.bak erhalten.");
     },false));
     menu->addAction(action("Über Mapamora",{},[this] {
@@ -390,6 +426,7 @@ Window::Window() {
     more->setMenu(menu);
     row->addWidget(more);
     column->addWidget(bar);
+    column->addWidget(tabs);
 
     findBar=new QFrame;
     findBar->setObjectName("top");
@@ -419,7 +456,7 @@ Window::Window() {
     column->addWidget(findBar);
     findBar->hide();
     stack->addWidget(welcome(open,fresh));
-    stack->addWidget(view);
+    view=makeView();
     column->addWidget(stack,1);
     auto* status = new QFrame;
     status->setObjectName("bottom");
@@ -438,7 +475,6 @@ Window::Window() {
     bottom->addWidget(state);
     column->addWidget(status);
 
-    view->changed = [this]{ refresh(); };
     refresh();
     qApp->installEventFilter(this);
 }
@@ -534,10 +570,10 @@ void Window::eraseNode() {
     if (index<=0) return;
     const auto& n=d.nodes[index];
     const int count=n.after-index;
-    if (count>1 || !n.editable()) {
+    if (count>1 || !n.editable() || confirmLeaf) {
         QMessageBox box(QMessageBox::Question,"Zweig löschen",
             count>1?QString("Diesen Zweig mit %1 Knoten löschen?").arg(count):
-                    QString("Diesen Knoten mit Zusatzinhalten löschen?"),QMessageBox::NoButton,this);
+                    n.editable()?QString("Diesen Knoten löschen?"):QString("Diesen Knoten mit Zusatzinhalten löschen?"),QMessageBox::NoButton,this);
         auto* remove=box.addButton("Löschen",QMessageBox::DestructiveRole);
         box.setDefaultButton(box.addButton("Abbrechen",QMessageBox::RejectRole));
         box.exec();
@@ -665,6 +701,118 @@ void Window::fillArrows(QMenu* menu) {
     if (menu->actions().isEmpty()) menu->addAction("Keine Pfeile an diesem Knoten")->setEnabled(false);
 }
 
+MapView* Window::makeView() {
+    auto* page=new MapView;
+    page->wheelScroll=wheelScroll;
+    page->activateLink=[this]{follow();};
+    page->typing=[this](const QString& text){edit(text);};
+    page->context=[this](const QPoint& point){editMenu->popup(point);};
+    page->changed=[this,page]{if (view==page) refresh();};
+    stack->addWidget(page);
+    return page;
+}
+
+int Window::tabFor(const QString& path) const {
+    for (int i=0;i<tabs->count();++i) {
+        const auto other=tabs->tabData(i).toString();
+        if (!other.isEmpty() && (path==other || QFileInfo(path)==QFileInfo(other))) return i;
+    }
+    return -1;
+}
+
+void Window::selectTab(int index) {
+    if (index<0 || index>=tabs->count()) return;
+    view->cancelMove();
+    findBar->hide();
+    const QSignalBlocker silence(search);
+    search->clear();
+    hits->clear();
+    currentPath=tabs->tabData(index).toString();
+    view=static_cast<MapView*>(stack->widget(index+1));
+    stack->setCurrentWidget(view);
+    view->setFocus();
+    refresh();
+}
+
+void Window::addMap(Document d,const QString& path) {
+    const QSignalBlocker blocked(tabs);
+    if (tabs->count()) makeView();
+    const int i=tabs->addTab(QString());
+    tabs->setTabData(i,path);
+    if (path.isEmpty()) stack->widget(i+1)->setProperty("number",++untitled);
+    tabs->setCurrentIndex(i);
+    tabs->show();
+    centralWidget()->layout()->activate();
+    selectTab(i);
+    view->showMap(std::move(d),path.isEmpty());
+    if (!fitOnOpen) {
+        view->actualSize();
+        view->centerRoot();
+    }
+}
+
+void Window::closeTab(int index) {
+    if (index<0 || index>=tabs->count()) return;
+    tabs->setCurrentIndex(index);
+    if (!mayLeave()) return;
+    const QSignalBlocker blocked(tabs);
+    auto* closing=view;
+    closing->changed={};
+    stack->removeWidget(closing);
+    closing->deleteLater();
+    tabs->removeTab(index);
+    if (tabs->count()) {
+        selectTab(tabs->currentIndex());
+    } else {
+        currentPath.clear();
+        view=makeView();
+        tabs->hide();
+        findBar->hide();
+        stack->setCurrentIndex(0);
+        filename->clear();
+        filename->setToolTip({});
+        info->clear();
+        info->setToolTip({});
+        state->setStyleSheet({});
+        setWindowTitle("Mapamora");
+        refresh();
+    }
+}
+
+void Window::preferences() {
+    QDialog panel(this);
+    panel.setWindowTitle("Einstellungen");
+    auto* layout=new QVBoxLayout(&panel);
+    layout->setContentsMargins(18,16,18,16);
+    layout->setSpacing(12);
+    auto toggle=[layout](const QString& title,const char* name,bool value){
+        auto* check=new QCheckBox(title);
+        check->setObjectName(name);
+        check->setChecked(value);
+        layout->addWidget(check);
+        return check;
+    };
+    auto* fit=toggle("Map beim Öffnen einmal einpassen (sonst 100 %)","fit",fitOnOpen);
+    auto* scroll=toggle("Mausrad zum Scrollen verwenden (Strg+Mausrad zoomt)","scroll",wheelScroll);
+    auto* confirm=toggle("Auch beim Löschen einzelner Knoten nachfragen","confirm",confirmLeaf);
+    auto* remember=toggle("Fenstergröße und Position merken","geometry",rememberWindow);
+    auto* buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);
+    buttons->button(QDialogButtonBox::Cancel)->setText("Abbrechen");
+    connect(buttons,&QDialogButtonBox::accepted,&panel,&QDialog::accept);
+    connect(buttons,&QDialogButtonBox::rejected,&panel,&QDialog::reject);
+    layout->addWidget(buttons);
+    if (panel.exec()!=QDialog::Accepted) return;
+    settings->setValue("fitOnOpen",fitOnOpen=fit->isChecked());
+    settings->setValue("wheelScroll",wheelScroll=scroll->isChecked());
+    settings->setValue("confirmLeaf",confirmLeaf=confirm->isChecked());
+    settings->setValue("rememberWindow",rememberWindow=remember->isChecked());
+    if (!rememberWindow) settings->remove("geometry");
+    for (int i=1;i<stack->count();++i)
+        static_cast<MapView*>(stack->widget(i))->wheelScroll=wheelScroll;
+    settings->sync();
+    if (settings->status()!=QSettings::NoError)
+        QMessageBox::warning(this,"Einstellungen","Die Einstellungen gelten nur für diese Sitzung. Schreibzugriff fehlt.");
+}
 bool Window::mayLeave() {
     if (!view->dirty()) return true;
     QMessageBox box(QMessageBox::Question,"Ungespeicherte Änderungen",{},QMessageBox::NoButton,this);
@@ -679,7 +827,13 @@ bool Window::mayLeave() {
     return box.clickedButton()==yes && save();
 }
 void Window::closeEvent(QCloseEvent* e) {
-    if (mayLeave()) e->accept(); else e->ignore();
+    for (int i=0;i<tabs->count();++i) {
+        if (!static_cast<MapView*>(stack->widget(i+1))->dirty()) continue;
+        tabs->setCurrentIndex(i);
+        if (!mayLeave()) { e->ignore(); return; }
+    }
+    if (rememberWindow && !isFullScreen()) settings->setValue("geometry",saveGeometry());
+    e->accept();
 }
 
 bool Window::save(bool as) {
@@ -695,6 +849,11 @@ bool Window::save(bool as) {
             QMessageBox::warning(this,"Speichern","Bitte einen Dateinamen mit der Endung .mm wählen.");
             return false;
         }
+    }
+    const int other=tabFor(target);
+    if (other>=0 && other!=tabs->currentIndex()) {
+        QMessageBox::warning(this,"Speichern","Die Zieldatei ist bereits in einem anderen Tab geöffnet.");
+        return false;
     }
     QByteArray expected;
     if (!currentPath.isEmpty() && (target==currentPath || QFileInfo(target)==QFileInfo(currentPath)))
@@ -717,20 +876,16 @@ bool Window::save(bool as) {
         return false;
     }
     currentPath=QFileInfo(target).absoluteFilePath();
+    tabs->setTabData(tabs->currentIndex(),currentPath);
     view->markSaved();
     return true;
 }
 
 void Window::newMap() {
-    if (!mayLeave()) return;
     Document d;
     QString error;
     if (!parseMap(Document::blank(),d,error)) return;
-    currentPath.clear();
-    findBar->hide(); search->clear();
-    stack->setCurrentWidget(view);
-    view->showMap(std::move(d),true);
-    view->setFocus();
+    addMap(std::move(d),{});
 }
 
 void Window::refresh() {
@@ -751,8 +906,10 @@ void Window::refresh() {
         state->setText("Mapamora " MAPAMORA_VERSION);
         return;
     }
-    const auto title=(currentPath.isEmpty()?QString("Neue Mindmap"):QFileInfo(currentPath).fileName())+
+    const auto title=(currentPath.isEmpty()?QString("Neue Mindmap %1").arg(view->property("number").toInt()):QFileInfo(currentPath).fileName())+
                      (view->dirty()?" *":"");
+    tabs->setTabText(tabs->currentIndex(),QString(title).replace("&","&&"));
+    tabs->setTabToolTip(tabs->currentIndex(),QString("<p>%1</p>").arg(currentPath.toHtmlEscaped()));
     if (filename->text()!=title) {
         filename->setText(title);
         setWindowTitle(title+" — Mapamora");
@@ -777,12 +934,17 @@ void Window::refresh() {
 }
 
 void Window::chooseFile() {
-    const QString path = QFileDialog::getOpenFileName(this,"Mindmap öffnen",currentPath,
+    const auto paths = QFileDialog::getOpenFileNames(this,"Mindmap öffnen",currentPath,
                                                        "FreeMind (*.mm *.MM);;Alle Dateien (*)");
-    if (!path.isEmpty()) openFile(path);
+    for (const auto& path:paths) openFile(path);
 }
 bool Window::openFile(const QString& path, bool report) {
-    if (!mayLeave()) return false;
+    const int existing=tabFor(path);
+    if (existing>=0) {
+        tabs->setCurrentIndex(existing);
+        view->setFocus();
+        return true;
+    }
     Document doc;
     QString error;
     if (!loadMap(path,doc,error)) {
@@ -794,26 +956,21 @@ bool Window::openFile(const QString& path, bool report) {
         }
         return false;
     }
-    const QFileInfo file(path);
-    currentPath = file.absoluteFilePath();
-    findBar->hide(); search->clear();
-    stack->setCurrentWidget(view);
-    view->showMap(std::move(doc));
-    view->setFocus();
+    addMap(std::move(doc),QFileInfo(path).absoluteFilePath());
     return true;
 }
 void Window::toggleFullscreen() {
     if (isFullScreen()) showNormal(); else showFullScreen();
 }
 void Window::dragEnterEvent(QDragEnterEvent* e) {
-    if (!droppedFile(e->mimeData()).isEmpty()) e->acceptProposedAction();
+    if (!droppedFiles(e->mimeData()).isEmpty()) e->acceptProposedAction();
 }
 void Window::dropEvent(QDropEvent* e) {
-    const auto path = droppedFile(e->mimeData());
-    if (!path.isEmpty()) {
+    const auto paths = droppedFiles(e->mimeData());
+    if (!paths.isEmpty()) {
         e->setDropAction(Qt::CopyAction);
         e->accept();
-        openFile(path);
+        for (const auto& path:paths) openFile(path);
     }
 }
 bool Window::eventFilter(QObject* object, QEvent* e) {

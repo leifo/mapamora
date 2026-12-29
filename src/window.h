@@ -5,6 +5,8 @@ class QLabel;
 class QStackedWidget;
 class QToolButton;
 class QLineEdit;
+class QTabBar;
+class QSettings;
 
 namespace mapamora {
 class Window final : public QMainWindow {
@@ -18,7 +20,18 @@ protected:
     void closeEvent(QCloseEvent*) override;
     bool eventFilter(QObject*,QEvent*) override;
 private:
-    MapView* view;
+    MapView* view=nullptr;
+    QTabBar* tabs;
+    QMenu* editMenu;
+    int untitled=0;
+    QSettings* settings;
+    bool fitOnOpen=true,wheelScroll=false,confirmLeaf=false,rememberWindow=false;
+    void preferences();
+    MapView* makeView();
+    void addMap(Document d,const QString& path);
+    int tabFor(const QString& path) const;
+    void selectTab(int index);
+    void closeTab(int index);
     QStackedWidget* stack;
     QLabel *filename,*details,*info,*state;
     QToolButton* scale;

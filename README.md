@@ -2,18 +2,20 @@
 
 *For the love of ideas.*
 
-[![Build Mapamora](https://github.com/leifo/mapamora/actions/workflows/build.yml/badge.svg?branch=m0.6-formatting)](https://github.com/leifo/mapamora/actions/workflows/build.yml?query=branch%3Am0.6-formatting)
+[![Build Mapamora](https://github.com/leifo/mapamora/actions/workflows/build.yml/badge.svg?branch=m0.7-tabs)](https://github.com/leifo/mapamora/actions/workflows/build.yml?query=branch%3Am0.7-tabs)
 
 Mapamora is a lightweight desktop mind map application built with C++20 and Qt 6 Widgets.
 It works directly with **FreeMind 1.0.1** `.mm` files. No Java installation or file
 conversion is required. The interface is currently in German.
 
-## Node formatting · 0.6.0
+## Maps in tabs and preferences · 0.7.0
 
-Select one or more nodes and open **Aa** to change the text or background colour. Choose a swatch or a custom colour. Reset clears colours, bold and italic while preserving existing font names and sizes. Drag a branch to move it, or hold Ctrl to copy it. Use Alt+I followed by ! or 0–9 to mark nodes. Search includes folded branches and hyperlink targets.
+Open several maps together from the file picker, command line or by dropping them on the window. Each tab retains its own zoom, selection and undo history. Reopening an existing path selects its tab and keeps unsaved changes. Settings control the initial zoom, wheel behaviour, leaf deletion prompts and window geometry. They are stored in Mapamora.ini in the per-user app config directory. Set MAPAMORA_SETTINGS_DIR to override the directory.
+
+Drag a branch to move it, or hold Ctrl to copy it. Use Alt+I followed by ! or 0–9 to mark nodes. Search includes folded branches and hyperlink targets. **Aa** opens the formatting menu for one or more selected nodes.
 
 Try [samples/Ideen.mm](samples/Ideen.mm) or drag a copy of your own map onto the window.
-The map fits the window once when opened. Editing, folding and resizing keep the zoom level.
+By default each map fits the window once when opened. Editing, folding and resizing keep the zoom level.
 
 | Action | Shortcut |
 | --- | --- |
@@ -40,11 +42,13 @@ The map fits the window once when opened. Editing, folding and resizing keep the
 | Internal hyperlink to the second selected node | Ctrl+Shift+K |
 | Bold, italic | Ctrl+B, Ctrl+I |
 | Custom text colour | Alt+Shift+F |
+| Switch tabs | Ctrl+Page Up / Page Down or Ctrl+Shift+Tab / Ctrl+Tab |
+| Close tab, preferences | Ctrl+W, Ctrl+Comma |
 | Help or fullscreen | F1 or F11 |
 
 ## Portable Windows build
 
-1. Open [Actions for this branch](https://github.com/leifo/mapamora/actions/workflows/build.yml?query=branch%3Am0.6-formatting).
+1. Open [Actions for this branch](https://github.com/leifo/mapamora/actions/workflows/build.yml?query=branch%3Am0.7-tabs).
 2. Sign in to GitHub and select a successful run. Under **Artifacts**, download
    the **Mapamora-…-Windows-x64-Portable-…** ZIP.
 3. Extract the complete folder and run **Mapamora.exe**. Leave the DLLs and

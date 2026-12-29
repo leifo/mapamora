@@ -443,8 +443,8 @@ void MapView::pan(const QPointF& offset) {
     notify();
 }
 void MapView::wheelEvent(QWheelEvent* e) {
-    if (!e->pixelDelta().isNull() && !(e->modifiers() & Qt::ControlModifier)) {
-        pan(e->pixelDelta());
+    if ((wheelScroll || !e->pixelDelta().isNull()) && !(e->modifiers() & Qt::ControlModifier)) {
+        pan(e->pixelDelta().isNull()?e->angleDelta():e->pixelDelta());
     } else {
         const qreal steps = !e->angleDelta().isNull() ? e->angleDelta().y()/120. : e->pixelDelta().y()/80.;
         zoomAt(zoom()*std::pow(1.15, steps), e->position().toPoint());

@@ -12,6 +12,7 @@ QIcon badgeIcon(const QString& id);
 class MapView final : public QGraphicsView {
 public:
     explicit MapView(QWidget* parent = nullptr);
+    bool wheelScroll=false;
     void showMap(Document value, bool fresh=false);
     void fitMap();
     void zoomBy(qreal factor);
